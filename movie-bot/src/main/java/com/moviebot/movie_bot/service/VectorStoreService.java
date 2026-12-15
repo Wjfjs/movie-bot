@@ -103,6 +103,24 @@ public class VectorStoreService {
         System.out.println("[Vector Store] PostgreSQL에 영화 저장: " + document.getTitle());
     }
 
+    // 저장된 영화 정보 갱신
+    public void updateDocument(MovieDocument old, MovieDocument updated) {
+        String sql = """
+                UPDATE moviebot.movie_documents
+                SET content = ?, embedding = ?::vector
+                WHERE title = ? AND content = ?
+                """;
+
+        jdbcTemplate.update(
+                sql,
+                updated.getContent(),
+                toVectorString(updated.getEmbedding()),
+                old.getTitle(),
+                old.getContent());
+
+        System.out.println("[Vector Store] PostgreSQL 영화 정보 갱신: " + old.getTitle());
+    }
+
     // 저장된 모든 영화 조회(할당 안됨)
     public List<MovieDocument> getDocuments() {
         String sql = """

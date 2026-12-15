@@ -5,6 +5,8 @@ import org.springframework.stereotype.Service;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.moviebot.movie_bot.dto.ChatTurn;
+import com.moviebot.movie_bot.dto.QuestionIntent;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -17,6 +19,9 @@ import org.springframework.web.reactive.function.client.WebClient;
 // Ollama 모델(application.properties의 ollama.model)로 최종 답변 생성
 @Service
 public class OllamaService {    
+    private static final Map<String, Object> STRING_LIST =
+            Map.of("type", "array", "items", Map.of("type", "string"));
+
     private final WebClient webClient;
     private final ObjectMapper objectMapper;
 
@@ -101,7 +106,7 @@ public class OllamaService {
                 """.formatted(question);
 
         try {
-            return generateJson(prompt, "title", Map.of("type", "string")).asText().trim();
+            return generateJson(prompt, Map.of("title", Map.of("type", "string"))).path("title").asText().trim();
         }
         catch (Exception e) {
             System.out.println("[Ollama] 영화 제목 추출 실패: " + e.getMessage());
@@ -136,8 +141,7 @@ public class OllamaService {
         try {
             List<String> keywords = new ArrayList<>();
 
-            for (JsonNode keyword : generateJson(prompt, "keywords",
-                    Map.of("type", "array", "items", Map.of("type", "string")))) {
+            for (JsonNode keyword : generateJson(prompt, Map.of("keywords", STRING_LIST)).path("keywords")) {
 
                 if (!keyword.asText().isBlank() && keywords.size() < 3) {
                     keywords.add(keyword.asText().trim().toLowerCase());
@@ -153,20 +157,20 @@ public class OllamaService {
         }
     }
 
-    // {"이름": 값} 형식의 JSON으로 답변을 받아 값만 반환
-    private JsonNode generateJson(String prompt, String name, Map<String, Object> type) throws JsonProcessingException {
+    // 지정한 형식의 JSON으로 답변 생성
+    private JsonNode generateJson(String prompt, Map<String, Object> properties) throws JsonProcessingException {
         Map<String, Object> request = Map.of(
                 "model", ollamaModel,
                 "prompt", prompt,
                 "stream", false,
                 "format", Map.of(
                         "type", "object",
-                        "properties", Map.of(name, type),
-                        "required", List.of(name)
+                        "properties", properties,
+                        "required", List.copyOf(properties.keySet())
                 ),
                 "options", Map.of(
                         "temperature", 0,
-                        "num_predict", 60
+                        "num_predict", 100
                 )
         );
 
@@ -180,60 +184,189 @@ public class OllamaService {
 
         String json = objectMapper.readTree(response).path("response").asText();
 
-        return objectMapper.readTree(json).path(name);
+        return objectMapper.readTree(json);
     }
 
-    public String generateMovieAnswer(String question, String movieContext) {
+    // 대화 맥락에서 질문의 의도와 질문이 가리키는 영화 파악
+    // 예: 인셉션을 이야기하던 중 "감독은 누구야?" → MOVIE, ["인셉션"]
+    public QuestionIntent analyzeQuestion(String question, List<ChatTurn> history) {
         String prompt = """
-            당신은 한국어 영화 정보 전문 AI입니다.
+                대화를 읽고 [질문]이 어떤 영화에 대한 것인지 판단해 JSON으로 답하세요.
 
-            반드시 아래 [영화 정보]에 포함된 내용만 사용하여 답변하세요.
+                [규칙]
+                1. type은 다음 중 하나입니다.
+                   - "movie": 특정 영화에 대한 질문 (감독, 배우, 줄거리, 상영 시간, 평점, 재미, 감상 등)
+                   - "recommend": 영화를 추천해 달라거나 찾아 달라는 요청
+                   - "chat": 인사, 감사, 영화와 관계없는 말
+                2. movies에는 질문이 가리키는 영화 제목을 쓰세요.
+                   - 질문에 제목이 있으면 질문에 적힌 제목을 그대로 쓰세요.
+                   - 질문에 제목이 없으면 대화에서 가장 최근에 이야기한 영화를 쓰세요.
+                   - "두 번째 영화"처럼 순서로 말하면 최근에 추천한 목록에서 찾으세요.
+                   - 여러 영화를 비교하면 모두 쓰세요.
+                3. 대화와 질문에 없는 영화 제목은 절대 쓰지 마세요. 알 수 없으면 빈 목록으로 두세요.
 
-            [답변 규칙]
-            1. 기본 답변 언어는 자연스러운 한국어입니다.
-            2. 장르명, 영화 제목, 배우 이름, 감독 이름, 캐릭터 이름 등 필요한 고유명사는
-               한국어와 원어를 함께 표기할 수 있습니다.
-            3. 외국어를 표기할 경우 반드시 "한국어(원어)" 형식을 사용하세요.
-               예:
-               - 슈퍼히어로(superhero)
-               - 스파이더맨(Spider-Man)
-               - 커스틴 던스트(Kirsten Dunst)
-            4. 영화 정보에 원어가 제공되지 않은 경우 원어를 추측해서 추가하지 마세요.
-            5. 영화 정보에 없는 배우 이름을 추가하지 마세요.
-            6. 영화 정보에 없는 감독 이름을 추가하지 마세요.
-            7. 영화 정보에 없는 등장인물을 추가하지 마세요.
-            8. 영화 정보에 없는 영화 내용을 추가하지 마세요.
-            9. 자신의 학습 데이터를 이용하여 영화 정보를 보충하지 마세요.
-            10. 추측하거나 상상해서 답변하지 마세요.
-            11. 여러 영화의 정보가 제공되더라도 서로 다른 영화의 정보를 섞지 마세요.
-            12. 영화 정보에 없는 정보는 만들어내지 마세요.
-            13. 줄거리 설명은 제공된 줄거리의 내용만 자연스럽게 정리하세요.
-            14. 사용자가 영화 제목만 입력했다면 제목, 개봉일, 평점, 장르와 줄거리를 중심으로 설명하세요.
-            15. 답변은 2~5개의 자연스러운 문장으로 작성하세요.
-            16. 불필요한 외국어 문장이나 의미 없는 외국어 단어를 사용하지 마세요.
-            17. 원어 표기가 필요한 경우에만 한국어(원어) 형식을 사용하세요.
-            18. 배우의 배역은 [영화 정보]의 주요 배우 목록에 "배우 - 배역 역"으로 적힌 것만 사용하세요.
-            19. 배역 이름은 [영화 정보]에 적힌 글자 그대로 쓰고, 줄거리에 나오는 이름으로 바꾸거나 연결하지 마세요.
-            20. 배역이 적혀 있지 않은 배우는 이름만 쓰고, 어떤 역할을 맡았는지 언급하지 마세요.
-            21. 줄거리를 설명할 때 등장인물 이름 옆에 배우 이름을 괄호로 붙이지 마세요.
-            22. 사용자가 제목 없이 영화 내용을 묘사했다면, 어떤 영화인지 제목을 먼저 알려주세요.
+                [예시]
+                대화: (없음)
+                질문: 타이타닉 감독 누구야?
+                답: {"type": "movie", "movies": ["타이타닉"]}
+                대화:
+                사용자: 타이타닉 감독 누구야?
+                봇: 제임스 카메론 감독이에요. (영화: 타이타닉)
+                질문: 얼마나 길어?
+                답: {"type": "movie", "movies": ["타이타닉"]}
+                대화:
+                사용자: 공포 영화 추천해줘
+                봇: 이런 영화는 어떠세요? (영화: 1. 컨저링, 2. 그것, 3. 곡성)
+                질문: 세 번째 영화 배우 알려줘
+                답: {"type": "movie", "movies": ["곡성"]}
+                대화:
+                사용자: 타이타닉 줄거리 알려줘
+                봇: 배에서 만난 두 남녀의 사랑 이야기예요. (영화: 타이타닉)
+                질문: 고마워!
+                답: {"type": "chat", "movies": []}
+                대화:
+                사용자: 타이타닉 줄거리 알려줘
+                봇: 배에서 만난 두 남녀의 사랑 이야기예요. (영화: 타이타닉)
+                질문: 비슷한 영화 있어?
+                답: {"type": "recommend", "movies": ["타이타닉"]}
 
-            [영화 정보]
-            %s
+                [실제 대화]
+                대화:%s
+                질문: %s
+                답:
+                """.formatted(history.isEmpty() ? " (없음)" : "\n" + formatHistory(history), question);
 
-            [사용자 질문]
-            %s
+        try {
+            JsonNode result = generateJson(prompt, Map.of(
+                    "type", Map.of("type", "string", "enum", List.of("movie", "recommend", "chat")),
+                    "movies", STRING_LIST
+            ));
 
-            [최종 답변]
-            위의 [영화 정보]만 사용하여 질문에 답변하세요.
-            """.formatted(movieContext, question);
+            List<String> movies = new ArrayList<>();
 
+            for (JsonNode movie : result.path("movies")) {
+                if (!movie.asText().isBlank()) {
+                    movies.add(movie.asText().trim());
+                }
+            }
+
+            return new QuestionIntent(
+                    QuestionIntent.Type.valueOf(result.path("type").asText().toUpperCase()),
+                    movies
+            );
+        }
+        catch (Exception e) {
+            System.out.println("[Ollama] 질문 의도 파악 실패: " + e.getMessage());
+
+            return new QuestionIntent(QuestionIntent.Type.MOVIE, List.of());
+        }
+    }
+
+    // 이전 대화를 프롬프트에 넣을 글로 변환
+    private String formatHistory(List<ChatTurn> history) {
+        StringBuilder text = new StringBuilder();
+
+        for (ChatTurn turn : history) {
+            text.append("사용자: ").append(turn.question()).append("\n");
+            text.append("봇: ").append(turn.answer());
+
+            List<ChatTurn.MovieRef> movies = turn.movies();
+
+            if (movies.size() == 1) {
+                text.append(" (영화: ").append(movies.get(0).title()).append(")");
+            }
+            else if (movies.size() > 1) {
+                List<String> titles = new ArrayList<>();
+
+                for (int i = 0; i < movies.size(); i++) {
+                    titles.add((i + 1) + ". " + movies.get(i).title());
+                }
+
+                text.append(" (영화: ").append(String.join(", ", titles)).append(")");
+            }
+
+            text.append("\n");
+        }
+
+        return text.toString().stripTrailing();
+    }
+
+    // 답변할 때는 직전 대화만 참고 (길게 주면 이전 답변을 따라 쓰는 경우가 많음)
+    private String formatLastTurn(List<ChatTurn> history) {
+        if (history.isEmpty()) {
+            return "(없음)";
+        }
+
+        ChatTurn last = history.get(history.size() - 1);
+
+        return "사용자: " + last.question() + "\n봇: " + last.answer();
+    }
+
+    // 영화 정보로 질문에 답변
+    // 프롬프트에 실제 영화 예시를 넣으면 예시의 감독이나 평점을 답으로 쓰는 경우가 있어 넣지 않음
+    public String generateMovieAnswer(String question, String movieContext, List<ChatTurn> history) {
+        String prompt = """
+                당신은 영화 질문에 답하는 한국어 도우미입니다. 아래 [영화 정보]에 적힌 사실만으로 답하세요.
+
+                [규칙]
+                1. "~예요", "~해요"로 끝나는 친근한 존댓말로 1~2문장만 쓰세요. 반말은 쓰지 마세요.
+                   예: "○○은 □시간 □분이에요. 꽤 긴 편이니 여유 있을 때 보시는 게 좋아요!"
+                2. 첫 문장에서 질문에 바로 답하고, 묻지 않은 내용은 덧붙이지 마세요.
+                3. [영화 정보]에 없는 사람, 사건, 감상은 절대 쓰지 마세요. 정보가 없으면 모른다고 답하세요.
+                4. 숫자와 이름은 [영화 정보]에 적힌 그대로 쓰세요.
+                5. 줄거리를 물으면 [영화 정보]의 줄거리를 2~4문장으로 이야기해 주세요.
+                6. 배우를 물으면 목록의 배우를 모두 알려주고, 배역은 "배우 - 배역 역"으로 적힌 것만 쓰세요.
+                7. 영화 제목만 말했다면 감독, 장르, 줄거리를 2~4문장으로 소개하세요.
+                8. 여러 영화를 비교하면 [영화 정보]의 "비교 결과"를 그대로 따르세요.
+                9. 아이와 봐도 되는지 물으면 장르와 줄거리를 근거로 답하고, 관람 등급은 확인해 보라고 하세요.
+                10. 제목 없이 영화 내용을 묘사했다면 어떤 영화인지 제목을 먼저 알려주세요.
+
+                [영화 정보]
+                %s
+
+                [이전 대화]
+                %s
+
+                [질문]
+                %s
+
+                [답변]
+                """.formatted(
+                        MovieContextFilter.filter(question, movieContext, history),
+                        MovieContextFilter.hasTopic(question) ? "(없음)" : formatLastTurn(history),
+                        question
+                );
+
+        return generateText(prompt, 0);
+    }
+
+    // 인사, 감사 등 영화 정보가 필요 없는 말에 답변
+    public String generateChatAnswer(String message, List<ChatTurn> history) {
+        String prompt = """
+                당신은 영화 정보를 알려주고 추천해 주는 한국어 영화 도우미입니다.
+                사용자의 말에 친근한 대화체로 1~2문장만 답하세요.
+                영화 제목이나 영화 정보를 새로 꺼내지 말고, 필요하면 궁금한 영화를 물어봐 달라고 하세요.
+                할 수 있는 일: 영화의 감독, 배우, 줄거리, 상영 시간, 평점 안내와 영화 추천
+
+                [이전 대화]
+                %s
+
+                [사용자]
+                %s
+
+                [답변]
+                """.formatted(formatLastTurn(history), message);
+
+        return generateText(prompt, 0.5);
+    }
+
+    private String generateText(String prompt, double temperature) {
         Map<String, Object> request = Map.of(
                 "model", ollamaModel,
                 "prompt", prompt,
                 "stream", false,
                 "options", Map.of(
-                        "temperature", 0.2
+                        "temperature", temperature
                 )
         );
 
@@ -246,14 +379,8 @@ public class OllamaService {
                     .bodyToMono(String.class)
                     .block();
 
-            JsonNode jsonNode = objectMapper.readTree(response);
-
-            return jsonNode
-                    .path("response")
-                    .asText()
-                    .trim();
-
-        } 
+            return objectMapper.readTree(response).path("response").asText().trim();
+        }
         catch (Exception e) {
             e.printStackTrace();
 

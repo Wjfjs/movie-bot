@@ -6,6 +6,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.springframework.stereotype.Service;
 
@@ -48,17 +49,22 @@ public class RecommendationService {
 
     // 추천 답변 생성 (추천할 영화가 없으면 EMPTY)
     public MovieAnswer recommend(String question) {
+        return recommend(question, Set.of());
+    }
+
+    // excludedTitles: 이미 이야기한 영화라서 추천에서 제외할 제목
+    public MovieAnswer recommend(String question, Set<String> excludedTitles) {
         String similarTitle = QuestionAnalyzer.findSimilarTitle(question);
 
         if (!similarTitle.isEmpty()) {
-            MovieAnswer answer = recommendSimilar(similarTitle);
+            MovieAnswer answer = recommendSimilar(similarTitle, excludedTitles);
 
             if (!answer.isEmpty()) {
                 return answer;
             }
         }
 
-        MovieAnswer answer = recommendByContent(question);
+        MovieAnswer answer = recommendByContent(question, excludedTitles);
 
         if (!answer.isEmpty()) {
             return answer;
@@ -66,12 +72,19 @@ public class RecommendationService {
 
         return createAnswer(
                 DEFAULT_HEADER,
-                tmdbService.discoverMovies(List.of(), QuestionAnalyzer.isKoreanMovie(question))
+                selectCandidates(
+                        tmdbService.discoverMovies(List.of(), QuestionAnalyzer.isKoreanMovie(question)),
+                        excludedTitles
+                )
         );
     }
 
     // 질문의 장르나 소재에 맞는 영화 추천 (장르나 소재를 찾지 못하면 EMPTY)
     public MovieAnswer recommendByContent(String question) {
+        return recommendByContent(question, Set.of());
+    }
+
+    private MovieAnswer recommendByContent(String question, Set<String> excludedTitles) {
         boolean koreanOnly = QuestionAnalyzer.isKoreanMovie(question);
         List<Integer> genres = QuestionAnalyzer.findGenres(question);
 
@@ -79,7 +92,7 @@ public class RecommendationService {
                 ? findByKeyword(question, koreanOnly)
                 : tmdbService.discoverMovies(genres, koreanOnly);
 
-        movies = withOverview(movies);
+        movies = selectCandidates(movies, excludedTitles);
 
         System.out.println("[추천] 장르: " + genres + " / 후보: " + movies.size() + "개");
 
@@ -111,7 +124,7 @@ public class RecommendationService {
         return List.of();
     }
 
-    private MovieAnswer recommendSimilar(String title) {
+    private MovieAnswer recommendSimilar(String title, Set<String> excludedTitles) {
         MovieDto movie = movieService.selectBestMovie(title, movieService.searchMovies(title));
 
         if (movie == null) {
@@ -119,7 +132,7 @@ public class RecommendationService {
         }
 
         // TMDB가 관련도 순으로 주는 결과 중 앞쪽만 사용
-        List<MovieDto> movies = withOverview(tmdbService.findSimilarMovies(movie.getId()));
+        List<MovieDto> movies = selectCandidates(tmdbService.findSimilarMovies(movie.getId()), excludedTitles);
 
         return createAnswer(
                 "'%s' 좋아하신다면 이런 영화는 어떠세요? 🎬".formatted(movie.getTitle()),
@@ -127,10 +140,11 @@ public class RecommendationService {
         );
     }
 
-    // 줄거리가 있는 영화만 선택
-    private List<MovieDto> withOverview(List<MovieDto> movies) {
+    // 줄거리가 있고 아직 이야기하지 않은 영화만 선택
+    private List<MovieDto> selectCandidates(List<MovieDto> movies, Set<String> excludedTitles) {
         return new ArrayList<>(movies.stream()
                 .filter(movie -> movie.getOverview() != null && !movie.getOverview().isBlank())
+                .filter(movie -> !excludedTitles.contains(movie.getTitle()))
                 .toList());
     }
 
@@ -153,12 +167,11 @@ public class RecommendationService {
 
     // 후보 중 무작위로 골라 답변 생성
     private MovieAnswer createAnswer(String header, List<MovieDto> candidates) {
-        List<MovieDto> movies = withOverview(candidates);
-
-        if (movies.isEmpty()) {
+        if (candidates.isEmpty()) {
             return MovieAnswer.EMPTY;
         }
 
+        List<MovieDto> movies = new ArrayList<>(candidates);
         Collections.shuffle(movies);
 
         movies = movies.subList(0, Math.min(RECOMMEND_COUNT, movies.size()));

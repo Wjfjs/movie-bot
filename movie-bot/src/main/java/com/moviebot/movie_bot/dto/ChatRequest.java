@@ -1,10 +1,12 @@
 package com.moviebot.movie_bot.dto;
 
+import java.util.List;
+
 /**
  * 웹 채팅 요청
  *
- * @param message   사용자 질문
- * @param lastMovie 직전에 이야기한 영화 제목 (없으면 null). "감독은 누구야?" 같은 이어지는 질문에 사용
+ * @param message 사용자 질문
+ * @param history 같은 대화창의 이전 대화 (오래된 순서, 없으면 null)
  */
-public record ChatRequest(String message, String lastMovie) {
+public record ChatRequest(String message, List<ChatTurn> history) {
 }

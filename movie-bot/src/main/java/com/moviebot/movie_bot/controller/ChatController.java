@@ -29,6 +29,6 @@ public class ChatController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "질문은 1~500자로 입력해주세요.");
         }
 
-        return chatService.chat(message.strip(), request.lastMovie());
+        return chatService.chat(message.strip(), request.history());
     }
 }

@@ -17,7 +17,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 
 import com.moviebot.movie_bot.service.OllamaService;
-import com.moviebot.movie_bot.service.RagService;
+import com.moviebot.movie_bot.dto.MovieAnswer;
+import com.moviebot.movie_bot.service.ConversationService;
 
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -30,7 +31,8 @@ import com.moviebot.movie_bot.service.MovieService;
 public class DiscordBot extends ListenerAdapter {
     private final OllamaService ollamaService;  // 테스트용
     private final MovieService movieService;    // 테스트용
-    private final RagService ragService;
+    private final ConversationService conversationService;
+    private final ConversationMemory memory;
     private JDA jda;
     private final String token;
 
@@ -41,10 +43,11 @@ public class DiscordBot extends ListenerAdapter {
         return thread;
     });
 
-    public DiscordBot(@Value("${discord.bot.token}") String token, OllamaService ollamaService, MovieService movieService, RagService ragService) throws Exception {
+    public DiscordBot(@Value("${discord.bot.token}") String token, OllamaService ollamaService, MovieService movieService, ConversationService conversationService, ConversationMemory memory) throws Exception {
         this.ollamaService = ollamaService;
         this.movieService = movieService;
-        this.ragService = ragService;
+        this.conversationService = conversationService;
+        this.memory = memory;
         this.token = token;
     }
 
@@ -100,17 +103,21 @@ public class DiscordBot extends ListenerAdapter {
             // ollama에 질문 시작 -> TMDB에서 가져온 영화 정보 context 전달
             //String answer = ollamaService.generateMovieAnswer(question, movieContext);    // 테스트용
             MessageChannel channel = event.getChannel();
-            answerExecutor.execute(() -> sendAnswer(channel, question));
+            String conversationKey = channel.getId() + ":" + event.getAuthor().getId();
+            answerExecutor.execute(() -> sendAnswer(channel, conversationKey, question));
         }
     
     }
 
     // 답변을 생성해서 discord에 전송
-    void sendAnswer(MessageChannel channel, String question) {
+    void sendAnswer(MessageChannel channel, String conversationKey, String question) {
         try {
             channel.sendTyping().queue();   // "입력 중..." 표시
 
-            String answer = ragService.generateAnswer(question);
+            MovieAnswer movieAnswer = conversationService.answer(question, memory.get(conversationKey));
+            memory.add(conversationKey, ConversationService.toTurn(question, movieAnswer));
+
+            String answer = movieAnswer.text();
 
             // discord는 빈 메시지를 보낼 수 없음
             if (answer == null || answer.isBlank()) {

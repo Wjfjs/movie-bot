@@ -234,7 +234,8 @@ public class TmdbService {
                     List.of(),
                     "",
                     List.of(),
-                    posterPath
+                    posterPath,
+                    null
             );
 
             movies.add(dto);
@@ -265,6 +266,14 @@ public class TmdbService {
                 movieId,
                 "en-US"
         );
+
+        // -------------------------------------------------
+        // 상영 시간 (TMDB는 정보가 없으면 0으로 제공)
+        // -------------------------------------------------
+
+        int minutes = koreanDetail.path("runtime").asInt(0);
+
+        Integer runtime = minutes > 0 ? minutes : null;
 
         // -------------------------------------------------
         // 장르
@@ -310,7 +319,8 @@ public class TmdbService {
                 genres,
                 director,
                 actors,
-                movie.getPosterPath()
+                movie.getPosterPath(),
+                runtime
         );
     }
 

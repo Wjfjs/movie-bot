@@ -4,17 +4,55 @@ const input = document.getElementById('messageInput');
 const sendButton = form.querySelector('.send-button');
 const historyList = document.getElementById('historyList');
 const intro = document.getElementById('intro');
+const suggestions = document.getElementById('suggestions');
+
+// 첫 화면 추천 문구 [버튼 글자, 실제 질문]. 새 대화를 열 때마다 이 중 4개를 무작위로 표시
+const SUGGESTION_COUNT = 4;
+const SUGGESTIONS = [
+  ['생각할 거리가 많은 SF', '생각할 거리가 많은 SF 영화 추천해줘'],
+  ['데이트용 로맨스', '데이트할 때 보기 좋은 로맨스 영화 추천해줘'],
+  ['스토리 좋은 공포', '무섭지만 스토리 좋은 공포 영화 추천해줘'],
+  ['인터스텔라 같은 영화', '인터스텔라 같은 영화 추천해줘'],
+  ['기생충 같은 영화', '기생충 같은 영화 추천해줘'],
+  ['실컷 웃을 수 있는 코미디', '실컷 웃을 수 있는 코미디 영화 추천해줘'],
+  ['반전 있는 스릴러', '반전 있는 스릴러 영화 추천해줘'],
+  ['온 가족이 볼 애니메이션', '온 가족이 함께 볼 애니메이션 영화 추천해줘'],
+  ['몰입되는 한국 범죄 영화', '한국 범죄 영화 추천해줘'],
+  ['눈물 나는 감동 드라마', '눈물 나는 감동 드라마 영화 추천해줘'],
+  ['시원한 액션', '시원한 액션 영화 추천해줘'],
+  ['우주가 배경인 영화', '우주 영화 추천해줘'],
+  ['시간여행 영화', '시간여행 하는 영화 추천해줘'],
+  ['공룡이 나오는 영화', '공룡이 나오는 영화 추천해줘'],
+  ['좀비가 나오는 영화', '좀비가 나오는 영화 추천해줘'],
+  ['인셉션은 어떤 영화?', '인셉션 줄거리 알려줘']
+];
 
 // 최근 대화는 이 브라우저에만 저장
-// 형식: [{id, title, lastMovie, messages: [{role: 'user', text} | {role: 'assistant', data}]}]
+// 형식: [{id, title, messages: [{role: 'user', text} | {role: 'assistant', data}]}]
 const STORAGE_KEY = 'movieBotChats';
 const MAX_CHATS = 10;
+const HISTORY_TURNS = 4;   // 질문과 함께 보낼 이전 대화 수
 
 let chats = loadChats();
 let chat = newChat();
 let waiting = false;
 
-function newChat(){ return {id: Date.now(), title: '', lastMovie: null, messages: []}; }
+function newChat(){ return {id: Date.now(), title: '', messages: []}; }
+
+// 서버가 "감독은 누구야?" 같은 질문의 영화를 알아낼 수 있도록 이전 질문과 답변을 정리
+function getHistory(target){
+  const turns = [];
+  target.messages.forEach((m, i) => {
+    const answer = target.messages[i + 1];
+    if(m.role !== 'user' || answer?.role !== 'assistant' || answer.data.failed) return;
+    turns.push({
+      question: m.text,
+      answer: answer.data.answer,
+      movies: (answer.data.movies || []).map(({title, releaseDate}) => ({title, releaseDate}))
+    });
+  });
+  return turns.slice(-HISTORY_TURNS);
+}
 
 function loadChats(){
   try{
@@ -35,10 +73,20 @@ function renderHistory(){
     : '<div class="history-empty">아직 대화가 없어요</div>';
 }
 
+function renderSuggestions(){
+  const pool = [...SUGGESTIONS];
+  // 남은 문구 중 하나씩 무작위로 꺼내 중복 없이 선택
+  const picked = Array.from({length: SUGGESTION_COUNT}, () => pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+  suggestions.innerHTML = picked.map(([label, prompt]) => `<button data-prompt="${esc(prompt)}">${esc(label)}</button>`).join('');
+}
+
 function openChat(target){
   chat = target;
   conversation.replaceChildren();
-  if(chat.messages.length === 0) conversation.append(intro);
+  if(chat.messages.length === 0){
+    renderSuggestions();
+    conversation.append(intro);
+  }
   chat.messages.forEach(m => m.role === 'user' ? addUserMessage(m.text) : addAssistant(m.data));
   renderHistory();
 }
@@ -66,7 +114,7 @@ function addUserMessage(text){
 function addTyping(){
   conversation.insertAdjacentHTML('beforeend', `
     <div class="message" id="typing"><div class="assistant-row">
-      <div class="assistant-icon">◉</div><div class="assistant-copy typing">영화를 찾는 중이에요…</div>
+      <div class="assistant-icon">◉</div><div class="assistant-copy typing">생각하는 중이에요…</div>
     </div></div>`);
   scrollToLastQuestion();
 }
@@ -94,6 +142,7 @@ async function sendMessage(text){
   if(!value || waiting) return;
 
   const current = chat;   // 답변을 기다리는 동안 다른 대화를 열어도 원래 대화에 저장
+  const history = getHistory(current);
   waiting = true;
   sendButton.disabled = true;
   current.title ||= value;
@@ -109,14 +158,12 @@ async function sendMessage(text){
     const res = await fetch('/api/chat', {
       method:'POST',
       headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({message:value, lastMovie:current.lastMovie})
+      body:JSON.stringify({message:value, history})
     });
     if(!res.ok) throw new Error(`request failed: ${res.status}`);
     data = await res.json();
-    // 한 편에 대한 답변이면 다음 질문에서 "감독은?"처럼 이어서 물을 수 있게 기억
-    current.lastMovie = data.movies.length === 1 ? data.movies[0].title : null;
   }catch(e){
-    data = {answer:'응답을 불러오지 못했어요. 서버와 Ollama가 실행 중인지 확인해주세요.', movies:[]};
+    data = {answer:'응답을 불러오지 못했어요. 서버와 Ollama가 실행 중인지 확인해주세요.', movies:[], failed:true};
   }
 
   document.getElementById('typing')?.remove();
@@ -137,11 +184,15 @@ input.addEventListener('input', () => {
   input.style.height = Math.min(input.scrollHeight, 140) + 'px';
 });
 
-document.querySelectorAll('[data-prompt]').forEach(btn => btn.addEventListener('click', () => sendMessage(btn.dataset.prompt)));
+document.addEventListener('click', e => {
+  const button = e.target.closest('[data-prompt]');
+  if(button) sendMessage(button.dataset.prompt);
+});
 document.getElementById('newChat').addEventListener('click', () => openChat(newChat()));
 historyList.addEventListener('click', e => {
   const target = chats.find(c => String(c.id) === e.target.dataset.chat);
   if(target) openChat(target);
 });
 
+renderSuggestions();
 renderHistory();
