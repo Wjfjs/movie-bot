@@ -1,5 +1,6 @@
 package com.moviebot.movie_bot.service;
 
+import java.util.List;
 import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -10,8 +11,9 @@ import org.springframework.web.reactive.function.client.WebClient;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-// nomic-embed-text 사용
-// 질문을 벡터로 변환
+// embeddinggemma 사용 (다국어 모델, 768차원)
+// 질문과 영화 정보를 벡터로 변환
+// 모델을 바꾸면 DB에 저장된 벡터도 모두 다시 계산해야 함
 @Service
 public class EmbeddingService {
     private final WebClient webClient;
@@ -26,6 +28,21 @@ public class EmbeddingService {
     public EmbeddingService() {
         this.webClient = WebClient.builder().build();
         this.objectMapper = new ObjectMapper();
+    }
+
+    // 검색 질문을 벡터로 변환 (embeddinggemma가 권장하는 질문 형식)
+    public float[] createQueryEmbedding(String question) {
+        return createEmbedding("task: search result | query: " + question);
+    }
+
+    // 영화를 벡터로 변환 (embeddinggemma가 권장하는 문서 형식)
+    // 배우, 감독 이름은 내용 검색 정확도를 떨어뜨리므로 제목, 장르, 줄거리만 사용
+    public float[] createMovieEmbedding(String title, List<String> genres, String overview) {
+        return createEmbedding("title: %s | text: 장르: %s\n줄거리: %s".formatted(
+                title,
+                genres == null ? "" : String.join(", ", genres),
+                overview == null ? "" : overview.trim()
+        ));
     }
 
     // 예: [0.021f, -0.134f, 0.552f, ...] 벡터형식으로 반환
