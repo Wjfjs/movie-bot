@@ -16,6 +16,7 @@ public class MovieService {
     // 빈 값을 그대로 넘기면 LLM이 내용을 지어내므로 정보가 없다고 명시
     private static final String UNKNOWN = "정보 없음";
     private static final String RUNTIME_LABEL = "상영 시간: ";
+    static final String ID_LABEL = "TMDB ID: ";
 
     private final TmdbService tmdbService;
     private final EmbeddingService embeddingService;
@@ -88,11 +89,12 @@ public class MovieService {
     }
 
     // ---------------------------------------------------------
-    // 상영 시간을 저장하기 전에 만들어진 문서이면 TMDB에서 다시 조회해 갱신
+    // TMDB ID를 저장하기 전에 만들어진 문서이면 다시 조회해 갱신
+    // (예전 문서에는 상영 시간이나 공동 감독이 빠져 있음)
     // ---------------------------------------------------------
     public MovieDocument refreshIfOutdated(MovieDocument document) {
 
-        if (document.getContent().contains(RUNTIME_LABEL)) {
+        if (document.getContent().contains(ID_LABEL)) {
             return document;
         }
 
@@ -166,6 +168,11 @@ public class MovieService {
         // 영화 제목
         content.append("영화 제목: ")
                 .append(movie.getTitle())
+                .append("\n");
+
+        // TMDB ID
+        content.append(ID_LABEL)
+                .append(movie.getId())
                 .append("\n");
 
         // 개봉일

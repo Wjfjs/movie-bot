@@ -12,10 +12,10 @@
 <body>
 <div class="app-shell">
   <aside class="sidebar">
-    <div class="brand"><span class="brand-mark">◐</span><span>CineChat</span></div>
+    <button class="brand" id="home" title="첫 화면으로"><span class="brand-mark">◐</span><span>CineChat</span></button>
     <button class="new-chat" id="newChat">＋ 새 대화</button>
     <div class="side-section">
-      <div class="side-label">최근 대화</div>
+      <div class="side-label"><span>최근 대화</span><button class="clear-history" id="clearHistory" hidden>모두 지우기</button></div>
       <div id="historyList"></div>
     </div>
   </aside>

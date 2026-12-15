@@ -28,7 +28,8 @@ class ConversationServiceTest {
 
     private final RagService ragService = mock(RagService.class);
     private final OllamaService ollamaService = mock(OllamaService.class);
-    private final ConversationService service = new ConversationService(ragService, ollamaService);
+    private final FilmographyService filmographyService = mock(FilmographyService.class);
+    private final ConversationService service = new ConversationService(ragService, ollamaService, filmographyService);
 
     private static ChatTurn turn(String question, MovieRef... movies) {
         return new ChatTurn(question, "답변", List.of(movies));
@@ -112,11 +113,27 @@ class ConversationServiceTest {
 
     @Test
     void 순서로_가리킨_영화는_제목으로_바꿔_질문한다() {
-        intent(Type.MOVIE, "기생충");
+        intent(Type.MOVIE, "인셉션");   // LLM이 순서를 잘못 세어도
 
         service.answer("두 번째 영화 감독 누구야?", List.of(turn("영화 추천해줘", INCEPTION, PARASITE)));
 
         verify(ragService).answerAbout(eq("기생충 감독 누구야?"), eq(List.of(PARASITE)), anyList());
+    }
+
+    @Test
+    void 다른_영화도_만들었는지_물으면_그_영화를_확인한다() {
+        service.answer("올드보이도 만들었어?", INCEPTION_TALK);
+
+        verify(ragService).answer("올드보이도 만들었어?", INCEPTION_TALK);
+    }
+
+    @Test
+    void 저장하지_않는_내용을_영화_제목으로_보지_않는다() {
+        intent(Type.MOVIE, "인셉션");
+
+        service.answer("관객 수는?", INCEPTION_TALK);
+
+        verify(ragService).answerAbout("관객 수는?", List.of(INCEPTION), INCEPTION_TALK);
     }
 
     @Test

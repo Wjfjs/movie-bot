@@ -21,7 +21,7 @@ final class MovieContextFilter {
 
     // MovieService.createMovieContent()에서 사용하는 항목 이름
     private static final List<String> LABELS =
-            List.of(TITLE, "개봉일", "평점", "상영 시간", "장르", "감독", "주요 배우", "줄거리", "유사도", "영화 정보");
+            List.of(TITLE, "개봉일", "평점", "상영 시간", "장르", "감독", "주요 배우", "줄거리", "유사도", "영화 정보", "TMDB ID");
 
     // 질문에 나오는 말 → 답변에 필요한 항목
     private static final Map<Pattern, List<String>> TOPICS = Map.of(
@@ -50,7 +50,7 @@ final class MovieContextFilter {
         Set<String> topics = resolveTopics(question, history);
 
         if (topics.isEmpty()) {
-            return movieContext;
+            return movieContext.replaceAll("(?m)^\\s*" + MovieService.ID_LABEL + ".*\\R", "");
         }
 
         StringBuilder filtered = new StringBuilder();

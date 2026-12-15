@@ -40,7 +40,22 @@ class MovieFactAnswerTest {
         assertEquals("LLM", answer("인셉션"));
         assertEquals("LLM", answer("무슨 내용이야?"));
         assertEquals("LLM", answer("감독이랑 배우 알려줘"));
-        assertEquals("LLM", answer("감독이 만든 다른 영화는?"));
+    }
+
+    @Test
+    void 저장하지_않는_내용은_모른다고_답한다() {
+        assertEquals(true, answer("감독이 상 받았어?").startsWith(AnswerGuard.UNKNOWN));
+        assertEquals(true, answer("관객 수 알려줘").startsWith(AnswerGuard.UNKNOWN));
+        assertEquals("인셉션은 크리스토퍼 놀란 감독이 만들었어요. 그 이상의 정보는 제가 가지고 있지 않아요.",
+                answer("감독이 유명해?"));
+    }
+
+    @Test
+    void 근거_없는_작품_이름이_들어간_문장은_지운다() {
+        assertEquals("매트릭스는 1999년에 개봉했어요.", AnswerGuard.removeUnsupported(
+                "매트릭스는 1999년에 개봉했어요. 감독은 ‘올드보이’도 만들었어요!", "영화 제목: 매트릭스"));
+        assertEquals(AnswerGuard.UNKNOWN, AnswerGuard.removeUnsupported("<올드보이>를 만들었어요.", "영화 제목: 매트릭스"));
+        assertEquals("‘매트릭스’예요.", AnswerGuard.removeUnsupported("‘매트릭스’예요.", "영화 제목: 매트릭스"));
     }
 
     @Test

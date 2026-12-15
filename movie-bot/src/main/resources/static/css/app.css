@@ -21,7 +21,16 @@
 @media(max-width:760px){.main{height:100vh;height:100dvh}}
 .assistant-copy{white-space:pre-line}
 .message.user{scroll-margin-top:24px}
-.history-item{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.history-item.active{background:#1b1d21;color:#fff}
+.brand{background:none;border:0;color:inherit;text-align:left;cursor:pointer}
+.history-item{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.side-label{display:flex;justify-content:space-between;align-items:center}
+.clear-history{background:none;border:0;color:#8f949e;font-size:11px;padding:2px 4px;border-radius:6px;cursor:pointer}.clear-history:hover{color:#fff}
+.clear-history[hidden]{display:none}
+.history-row{display:flex;align-items:center;border-radius:9px}.history-row:hover,.history-row.active{background:#1b1d21}.history-row.active .history-item{color:#fff}
+.history-row .history-item{flex:1;min-width:0}
+.history-delete{flex:none;width:28px;height:28px;margin-right:4px;background:none;border:0;border-radius:7px;color:#8f949e;font-size:16px;line-height:1;cursor:pointer;opacity:0}
+.history-row:hover .history-delete,.history-row.active .history-delete,.history-delete:focus-visible{opacity:1}.history-delete:hover{background:#34373d;color:#fff}
+@media(hover:none){.history-delete{opacity:1}}
 .history-empty{color:#6f747e;font-size:12px;padding:4px 9px}
 .chips button{font-size:11px;background:#f1f2f4;border:0;border-radius:999px;padding:6px 9px;color:#555;cursor:pointer}.chips button:hover{background:#e3e5e9}
 .send-button:disabled{opacity:.4;cursor:default}

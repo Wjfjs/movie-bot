@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -17,15 +18,37 @@ final class MovieFactAnswer {
     // 값만으로 답할 수 없는 질문은 LLM이 답변. 예: "감독이 만든 다른 영화는?"
     private static final Pattern NEEDS_LLM = Pattern.compile("다른|왜|어떻게|말고|유명|촬영|넘|이상|이하|안\\s*(돼|되)|맞아|맞지|아니야");
 
+    // 영화 정보에 저장하지 않는 내용. 예: "감독이 상 받았어?", "관객 수 알려줘"
+    private static final Pattern UNSUPPORTED = Pattern.compile(
+            "수상|상\\s*(을|도)?\\s*(받|탔|탄)|오스카|아카데미|관객|흥행|제작비|촬영|속편|후속|쿠키|OST|ost|주제가|원작|넷플릭스|어디서\\s*(봐|볼)"
+    );
+
     private static final String UNKNOWN = "정보 없음";
 
     private MovieFactAnswer() {
+    }
+
+    // 영화 정보에 저장하지 않는 내용을 묻는지
+    static boolean isUnsupported(String question) {
+        return UNSUPPORTED.matcher(question).find();
     }
 
     // 직접 답할 수 없는 질문이면 빈 값
     static Optional<String> answer(String question, String movieContext, List<ChatTurn> history) {
         Set<String> topics = MovieContextFilter.resolveTopics(question, history);
         Map<String, String> movie = readSingleMovie(movieContext);
+
+        // 영화 정보에 없는 내용은 LLM이 지어내므로 모른다고 답변
+        Matcher unsupported = UNSUPPORTED.matcher(question);
+
+        if (movie != null && unsupported.find() && !movieContext.contains(unsupported.group().strip())) {
+            return Optional.of(AnswerGuard.UNKNOWN + " 감독, 배우, 줄거리, 상영 시간, 평점은 알려드릴 수 있어요!");
+        }
+
+        if (movie != null && topics.equals(Set.of("감독")) && NEEDS_LLM.matcher(question).find()) {
+            return known(movie, "감독").map(value -> movie.get("영화 제목") + topicParticle(movie.get("영화 제목"))
+                    + " " + value + " 감독이 만들었어요. 그 이상의 정보는 제가 가지고 있지 않아요.");
+        }
 
         if (topics.isEmpty() || NEEDS_LLM.matcher(question).find()) {
             return Optional.empty();

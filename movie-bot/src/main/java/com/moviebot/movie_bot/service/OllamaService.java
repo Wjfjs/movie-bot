@@ -337,7 +337,7 @@ public class OllamaService {
                         question
                 );
 
-        return generateText(prompt, 0);
+        return AnswerGuard.removeUnsupported(generateText(prompt, 0), movieContext, question);
     }
 
     // 인사, 감사 등 영화 정보가 필요 없는 말에 답변
@@ -357,7 +357,7 @@ public class OllamaService {
                 [답변]
                 """.formatted(formatLastTurn(history), message);
 
-        return generateText(prompt, 0.5);
+        return AnswerGuard.removeUnsupported(generateText(prompt, 0.5), formatHistory(history), message);
     }
 
     private String generateText(String prompt, double temperature) {

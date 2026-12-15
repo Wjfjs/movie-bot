@@ -3,6 +3,7 @@ const form = document.getElementById('chatForm');
 const input = document.getElementById('messageInput');
 const sendButton = form.querySelector('.send-button');
 const historyList = document.getElementById('historyList');
+const clearHistory = document.getElementById('clearHistory');
 const intro = document.getElementById('intro');
 const suggestions = document.getElementById('suggestions');
 
@@ -62,14 +63,32 @@ function loadChats(){
 }
 
 function saveChat(target){
+  if(target.deleted) return;
   chats = [target, ...chats.filter(c => c.id !== target.id)].slice(0, MAX_CHATS);
-  try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(chats)); }catch(e){ /* 저장 공간이 없으면 저장하지 않음 */ }
+  storeChats();
   renderHistory();
 }
 
+function storeChats(){
+  try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(chats)); }catch(e){ /* 저장 공간이 없으면 저장하지 않음 */ }
+}
+
+function deleteChats(targets){
+  targets.forEach(c => c.deleted = true);   // 답변을 기다리던 대화가 다시 저장되지 않게 표시
+  chats = chats.filter(c => !c.deleted);
+  storeChats();
+  if(chat.deleted) openChat(newChat());
+  else renderHistory();
+}
+
 function renderHistory(){
+  clearHistory.hidden = chats.length === 0;
   historyList.innerHTML = chats.length
-    ? chats.map(c => `<button class="history-item${c.id === chat.id ? ' active' : ''}" data-chat="${esc(c.id)}">${esc(c.title)}</button>`).join('')
+    ? chats.map(c => `
+      <div class="history-row${c.id === chat.id ? ' active' : ''}">
+        <button class="history-item" data-chat="${esc(c.id)}">${esc(c.title)}</button>
+        <button class="history-delete" data-delete="${esc(c.id)}" aria-label="${esc(c.title)} 대화 지우기" title="지우기">×</button>
+      </div>`).join('')
     : '<div class="history-empty">아직 대화가 없어요</div>';
 }
 
@@ -189,9 +208,16 @@ document.addEventListener('click', e => {
   if(button) sendMessage(button.dataset.prompt);
 });
 document.getElementById('newChat').addEventListener('click', () => openChat(newChat()));
+document.getElementById('home').addEventListener('click', () => openChat(newChat()));
 historyList.addEventListener('click', e => {
-  const target = chats.find(c => String(c.id) === e.target.dataset.chat);
-  if(target) openChat(target);
+  const {chat: openId, delete: deleteId} = e.target.dataset;
+  const target = chats.find(c => String(c.id) === (openId || deleteId));
+  if(!target) return;
+  if(openId) openChat(target);
+  else if(confirm(`'${target.title}' 대화를 지울까요?\n지운 대화는 되돌릴 수 없어요.`)) deleteChats([target]);
+});
+clearHistory.addEventListener('click', () => {
+  if(confirm(`최근 대화 ${chats.length}개를 모두 지울까요?\n지운 대화는 되돌릴 수 없어요.`)) deleteChats([...chats]);
 });
 
 renderSuggestions();

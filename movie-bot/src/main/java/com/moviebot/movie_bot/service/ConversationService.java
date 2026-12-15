@@ -2,6 +2,7 @@ package com.moviebot.movie_bot.service;
 
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -45,6 +46,11 @@ public class ConversationService {
     // 추천 목록에서 순서로 가리키는 말. 예: "두 번째 거 감독 누구야?"
     private static final Pattern ORDER = Pattern.compile("((첫|두|세|네|다섯|[1-5])\\s*번째?|마지막)\\s*(영화|거|것|작품)?");
 
+    // 앞에서 말한 사람이 다른 영화에도 참여했는지 묻는 말. 예: "올드보이도 만들었어?", "그 배우 기생충에도 나왔어?"
+    private static final Pattern ALSO = Pattern.compile(
+            "^(?:(?:이|그|저)?\\s*(?:감독|배우|사람|주인공)님?(?:이|은)?\\s+)?(.+?)에?도\\s*(?:만들었|찍었|연출|감독했|나왔|나와|나오|출연)"
+    );
+
     // 비교하는 말 앞에 나오지만 제목이 아닌 말. 예: "생각보다 길어?", "이거보다"
     private static final Pattern NOT_TITLE = Pattern.compile("이건|그건|저건|다른.*|.*번째.*|첫.*|마지막.*|처음.*|이|그|저|이거|그거|생각|예상|아이|애들|가족|친구|부모님|(이|그|저)\\s*(거|것|영화)|.*(둘|중).*");
 
@@ -61,15 +67,24 @@ public class ConversationService {
 
     private final RagService ragService;
     private final OllamaService ollamaService;
+    private final FilmographyService filmographyService;
 
-    public ConversationService(RagService ragService, OllamaService ollamaService) {
+    public ConversationService(RagService ragService, OllamaService ollamaService, FilmographyService filmographyService) {
         this.ragService = ragService;
         this.ollamaService = ollamaService;
+        this.filmographyService = filmographyService;
     }
 
     public MovieAnswer answer(String question, List<ChatTurn> previousTurns) {
         List<ChatTurn> history = recentTurns(previousTurns);
         List<MovieRef> lastMovies = findLastMovies(history);
+
+        // 감독이나 배우의 작품 질문=======================================================================
+        Optional<MovieAnswer> filmography = filmographyService.answer(question, history);
+
+        if (filmography.isPresent()) {
+            return filmography.get();
+        }
 
         // 추천 요청====================================================================================
         if (!lastMovies.isEmpty() && SIMILAR_TO_LAST.matcher(question).find()) {
@@ -77,7 +92,10 @@ public class ConversationService {
         }
 
         if (RECOMMEND_AGAIN.matcher(question).find()) {
-            return ragService.recommend(findLastRecommendRequest(question, history), mentionedTitles(history));
+            String request = findLastRecommendRequest(question, history);
+
+            return filmographyService.answer(request, history, true)
+                    .orElseGet(() -> ragService.recommend(request, mentionedTitles(history)));
         }
 
         if (QuestionAnalyzer.isRecommendation(question)) {
@@ -89,12 +107,27 @@ public class ConversationService {
             return ragService.answer(question, history);
         }
 
+        // 예: "두 번째 영화 감독 누구야?" (LLM은 순서를 자주 잘못 셈)
+        MovieRef ordered = findByOrder(question, lastMovies);
+
+        if (ordered != null) {
+            return answerAboutMovies(question, List.of(ordered.title()), history, lastMovies);
+        }
+
+        // 예: "올드보이도 만들었어?" (앞에서 말한 영화가 아니라 올드보이의 감독을 확인)
+        Matcher also = ALSO.matcher(question.strip());
+
+        if (!lastMovies.isEmpty() && also.find() && !NOT_TITLE.matcher(also.group(1)).matches()) {
+            return answerAboutMovies(question, List.of(also.group(1)), history, lastMovies);
+        }
+
         // 예: "그럼 기생충은?" (LLM이 앞에서 말한 영화로 답하거나 인사로 판단하는 경우가 있어 직접 확인)
         Matcher titleOnly = TITLE_ONLY.matcher(question.strip());
 
         if (!lastMovies.isEmpty()
                 && titleOnly.find()
                 && !MovieContextFilter.hasTopic(question)
+                && !MovieFactAnswer.isUnsupported(question)
                 && !NOT_TITLE.matcher(titleOnly.group(1)).matches()) {
             return answerAboutMovies(question, List.of(titleOnly.group(1)), history, lastMovies);
         }
@@ -272,6 +305,25 @@ public class ConversationService {
         }
 
         return null;
+    }
+
+    // 직전 목록에서 순서로 가리킨 영화 (없으면 null)
+    private MovieRef findByOrder(String question, List<MovieRef> lastMovies) {
+        Matcher matcher = ORDER.matcher(question);
+
+        if (lastMovies.size() < 2 || !matcher.find()) {
+            return null;
+        }
+
+        String order = matcher.group(2);
+
+        if (order == null) {
+            return lastMovies.get(lastMovies.size() - 1);   // 마지막
+        }
+
+        int index = order.matches("\\d") ? Integer.parseInt(order) - 1 : List.of("첫", "두", "세", "네", "다섯").indexOf(order);
+
+        return index < lastMovies.size() ? lastMovies.get(index) : null;
     }
 
     // "기생충이랑 비교하면 뭐가 길어?"에서 기생충 (이미 찾은 영화이거나 제목이 아니면 null)

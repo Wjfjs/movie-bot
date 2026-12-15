@@ -75,7 +75,7 @@ class RagServiceTest {
 
         when(ollamaService.extractMovieTitle(question)).thenReturn("인셉션");
         when(vectorStoreService.findByTitle("인셉션"))
-                .thenReturn(List.of(new MovieDocument("인셉션", "상영 시간: 2시간\n저장된 정보", new float[0])));
+                .thenReturn(List.of(new MovieDocument("인셉션", "TMDB ID: 1\n상영 시간: 2시간\n저장된 정보", new float[0])));
 
         ragService.generateAnswer(question);
 
@@ -98,7 +98,7 @@ class RagServiceTest {
     @Test
     void 질문이_저장된_제목과_같으면_제목을_추출하지_않는다() {
         when(vectorStoreService.findByTitle("인셉션"))
-                .thenReturn(List.of(new MovieDocument("인셉션", "상영 시간: 2시간\n저장된 정보", new float[0])));
+                .thenReturn(List.of(new MovieDocument("인셉션", "TMDB ID: 1\n상영 시간: 2시간\n저장된 정보", new float[0])));
 
         ragService.generateAnswer("인셉션");
 
@@ -117,7 +117,7 @@ class RagServiceTest {
     @Test
     void 내용을_묘사한_질문은_벡터_검색으로_답하고_TMDB_제목_검색을_하지_않는다() {
         String question = "꿈속에 들어가서 생각을 훔치는 영화";
-        MovieDocument inception = new MovieDocument("인셉션", "상영 시간: 2시간\n저장된 정보", new float[0]);
+        MovieDocument inception = new MovieDocument("인셉션", "TMDB ID: 1\n상영 시간: 2시간\n저장된 정보", new float[0]);
 
         when(vectorStoreService.search(any(), anyInt(), anyDouble()))
                 .thenReturn(List.of(new SearchResult(inception, 0.5)));
@@ -133,8 +133,8 @@ class RagServiceTest {
         String question = "꿈속에 들어가서 생각을 훔치는 영화";
 
         when(vectorStoreService.search(any(), anyInt(), anyDouble())).thenReturn(List.of(
-                new SearchResult(new MovieDocument("부고니아", "개봉일: 2025-11-05\n상영 시간: 2시간\n", new float[0]), 0.5),
-                new SearchResult(new MovieDocument("인셉션", "개봉일: 2010-07-21\n상영 시간: 2시간\n", new float[0]), 0.45)));
+                new SearchResult(new MovieDocument("부고니아", "개봉일: 2025-11-05\nTMDB ID: 1\n상영 시간: 2시간\n", new float[0]), 0.5),
+                new SearchResult(new MovieDocument("인셉션", "개봉일: 2010-07-21\nTMDB ID: 1\n상영 시간: 2시간\n", new float[0]), 0.45)));
         when(ollamaService.generateMovieAnswer(eq(question), anyString(), anyList())).thenReturn("인셉션입니다.");
 
         List<MovieDto> movies = ragService.answer(question).movies();
@@ -150,7 +150,7 @@ class RagServiceTest {
 
         when(ollamaService.extractMovieTitle("미이라")).thenReturn("미이라");
         when(vectorStoreService.search(any(), anyInt(), anyDouble()))
-                .thenReturn(List.of(new SearchResult(new MovieDocument("미이라 2", "상영 시간: 2시간\n2편 정보", new float[0]), 0.6)));
+                .thenReturn(List.of(new SearchResult(new MovieDocument("미이라 2", "TMDB ID: 1\n상영 시간: 2시간\n2편 정보", new float[0]), 0.6)));
         when(tmdbService.searchMovieBasic("미이라")).thenReturn(List.of(mummy));
         when(tmdbService.loadDetails(mummy)).thenReturn(mummy);
 
