@@ -3,6 +3,8 @@ const form = document.getElementById('chatForm');
 const input = document.getElementById('messageInput');
 const sendButton = form.querySelector('.send-button');
 const historyList = document.getElementById('historyList');
+const sidebar = document.getElementById('sidebar');
+const menuButton = document.getElementById('menuButton');
 const clearHistory = document.getElementById('clearHistory');
 const intro = document.getElementById('intro');
 const suggestions = document.getElementById('suggestions');
@@ -99,7 +101,14 @@ function renderSuggestions(){
   suggestions.innerHTML = picked.map(([label, prompt]) => `<button data-prompt="${esc(prompt)}">${esc(label)}</button>`).join('');
 }
 
+// 휴대폰에서는 왼쪽 메뉴를 버튼으로 열고 닫음 (PC에서는 항상 보임)
+function toggleMenu(open){
+  sidebar.classList.toggle('open', open);
+  menuButton.setAttribute('aria-expanded', open);
+}
+
 function openChat(target){
+  toggleMenu(false);
   chat = target;
   conversation.replaceChildren();
   if(chat.messages.length === 0){
@@ -219,6 +228,9 @@ historyList.addEventListener('click', e => {
 clearHistory.addEventListener('click', () => {
   if(confirm(`최근 대화 ${chats.length}개를 모두 지울까요?\n지운 대화는 되돌릴 수 없어요.`)) deleteChats([...chats]);
 });
+menuButton.addEventListener('click', () => toggleMenu(true));
+document.getElementById('sidebarBackdrop').addEventListener('click', () => toggleMenu(false));
+document.addEventListener('keydown', e => { if(e.key === 'Escape') toggleMenu(false); });
 
 renderSuggestions();
 renderHistory();

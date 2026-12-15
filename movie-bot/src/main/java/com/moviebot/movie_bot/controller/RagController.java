@@ -1,5 +1,6 @@
 package com.moviebot.movie_bot.controller;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.moviebot.movie_bot.rag.SearchResult;
@@ -30,6 +31,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 
 // RAG 검색 테스트
 @RestController
+@ConditionalOnProperty(name = "test-api.enabled", havingValue = "true") // 개발할 때만 사용
 public class RagController {
     private final RagService ragService;
 
