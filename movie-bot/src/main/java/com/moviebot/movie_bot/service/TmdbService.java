@@ -219,6 +219,8 @@ public class TmdbService {
 
             Double rating = movie.path("vote_average").asDouble();
 
+            String posterPath = movie.path("poster_path").asText(null);
+
             // -------------------------------------------------
             // MovieDto 생성
             // -------------------------------------------------
@@ -231,7 +233,8 @@ public class TmdbService {
                     rating,
                     List.of(),
                     "",
-                    List.of()
+                    List.of(),
+                    posterPath
             );
 
             movies.add(dto);
@@ -306,7 +309,8 @@ public class TmdbService {
                 movie.getRating(),
                 genres,
                 director,
-                actors
+                actors,
+                movie.getPosterPath()
         );
     }
 

@@ -66,6 +66,27 @@ public class MovieService {
     }
 
     // ---------------------------------------------------------
+    // 웹 카드에 필요한 포스터, TMDB ID 조회
+    // VectorStore에는 제목과 내용만 저장되어 있어 TMDB에서 다시 찾음 (없으면 null)
+    // ---------------------------------------------------------
+    public MovieDto loadCardInfo(MovieDto movie) {
+
+        if (movie.getId() != null) {
+            return movie;
+        }
+
+        List<MovieDto> sameTitle = tmdbService.searchMovieBasic(movie.getTitle()).stream()
+                .filter(found -> normalizeTitle(found.getTitle()).equals(normalizeTitle(movie.getTitle())))
+                .toList();
+
+        // 제목이 같은 영화가 여러 편이면 개봉일이 같은 영화 선택
+        return sameTitle.stream()
+                .filter(found -> found.getReleaseDate().equals(movie.getReleaseDate()))
+                .findFirst()
+                .orElse(sameTitle.isEmpty() ? null : sameTitle.get(0));
+    }
+
+    // ---------------------------------------------------------
     // 영화 정보를 VectorStore에 저장
     // ---------------------------------------------------------
     public void saveMovieToVectorStore(MovieDto movie) {

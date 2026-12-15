@@ -40,7 +40,7 @@ class RecommendationServiceTest {
         when(embeddingService.createMovieEmbedding(anyString(), any(), anyString())).thenAnswer(call ->
                 call.getArgument(0, String.class).startsWith("비슷") ? new float[] {1, 0} : new float[] {0, 1});
 
-        String answer = service.recommend("우주 SF 영화 추천해줘");
+        String answer = service.recommend("우주 SF 영화 추천해줘").text();
 
         assertEquals(3, answer.split("⭐", -1).length - 1);
         assertTrue(answer.contains("(2014) ⭐ 8.5"));
@@ -48,10 +48,10 @@ class RecommendationServiceTest {
     }
 
     @Test
-    void 추천할_영화가_없으면_빈_문자열을_반환한다() {
+    void 추천할_영화가_없으면_빈_답변을_반환한다() {
         when(tmdbService.discoverMovies(List.of(27), true)).thenReturn(List.of(movie(1, "제목", "")));
 
-        assertEquals("", service.recommend("한국 공포 영화 추천"));
+        assertTrue(service.recommend("한국 공포 영화 추천").isEmpty());
     }
 
     @Test
@@ -61,7 +61,7 @@ class RecommendationServiceTest {
         when(embeddingService.createQueryEmbedding(anyString())).thenReturn(new float[] {1});
         when(embeddingService.createMovieEmbedding(anyString(), any(), anyString())).thenReturn(new float[] {1});
 
-        assertTrue(service.recommendByContent("공룡이 나오는 영화").contains("쥬라기 공원"));
+        assertTrue(service.recommendByContent("공룡이 나오는 영화").text().contains("쥬라기 공원"));
     }
 
     @Test
@@ -69,7 +69,7 @@ class RecommendationServiceTest {
         when(tmdbService.searchMovieBasic("인터스텔라")).thenReturn(List.of(movie(7, "인터스텔라", "줄거리")));
         when(tmdbService.findSimilarMovies(7L)).thenReturn(List.of(movie(8, "마션", "줄거리")));
 
-        String answer = service.recommend("인터스텔라 같은 영화 추천해줘");
+        String answer = service.recommend("인터스텔라 같은 영화 추천해줘").text();
 
         assertTrue(answer.startsWith("'인터스텔라' 좋아하신다면"));
         assertTrue(answer.contains("**마션**"));

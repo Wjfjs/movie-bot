@@ -18,6 +18,7 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import com.moviebot.movie_bot.dto.MovieAnswer;
 import com.moviebot.movie_bot.dto.MovieDto;
 import com.moviebot.movie_bot.rag.MovieDocument;
 import com.moviebot.movie_bot.rag.SearchResult;
@@ -41,8 +42,8 @@ class RagServiceTest {
         when(vectorStoreService.findByTitle(anyString())).thenReturn(List.of());
         when(vectorStoreService.search(any(), anyInt(), anyDouble())).thenReturn(List.of());
         when(ollamaService.generateMovieAnswer(anyString(), anyString())).thenReturn("답변");
-        when(recommendationService.recommend(anyString())).thenReturn("");
-        when(recommendationService.recommendByContent(anyString())).thenReturn("");
+        when(recommendationService.recommend(anyString())).thenReturn(MovieAnswer.EMPTY);
+        when(recommendationService.recommendByContent(anyString())).thenReturn(MovieAnswer.EMPTY);
     }
 
     private MovieDto movie(long id, String title, String director) {
@@ -104,7 +105,7 @@ class RagServiceTest {
 
     @Test
     void 추천_요청은_추천_서비스로_답한다() {
-        when(recommendationService.recommend("우주 영화 추천해줘")).thenReturn("추천 답변");
+        when(recommendationService.recommend("우주 영화 추천해줘")).thenReturn(MovieAnswer.of("추천 답변", List.of()));
 
         assertEquals("추천 답변", ragService.generateAnswer("우주 영화 추천해줘"));
 
@@ -123,6 +124,22 @@ class RagServiceTest {
 
         verify(ollamaService).generateMovieAnswer(eq(question), contains("저장된 정보"));
         verify(tmdbService, never()).searchMovieBasic(anyString());
+    }
+
+    @Test
+    void 여러_영화가_검색되면_답변에_나온_영화만_돌려준다() {
+        String question = "꿈속에 들어가서 생각을 훔치는 영화";
+
+        when(vectorStoreService.search(any(), anyInt(), anyDouble())).thenReturn(List.of(
+                new SearchResult(new MovieDocument("부고니아", "개봉일: 2025-11-05\n", new float[0]), 0.5),
+                new SearchResult(new MovieDocument("인셉션", "개봉일: 2010-07-21\n", new float[0]), 0.45)));
+        when(ollamaService.generateMovieAnswer(eq(question), anyString())).thenReturn("인셉션입니다.");
+
+        List<MovieDto> movies = ragService.answer(question).movies();
+
+        assertEquals(1, movies.size());
+        assertEquals("인셉션", movies.get(0).getTitle());
+        assertEquals("2010-07-21", movies.get(0).getReleaseDate());
     }
 
     @Test

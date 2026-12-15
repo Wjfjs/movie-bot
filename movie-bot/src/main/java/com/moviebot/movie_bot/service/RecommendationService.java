@@ -9,6 +9,7 @@ import java.util.Map;
 
 import org.springframework.stereotype.Service;
 
+import com.moviebot.movie_bot.dto.MovieAnswer;
 import com.moviebot.movie_bot.dto.MovieDto;
 
 // 영화 추천
@@ -45,19 +46,19 @@ public class RecommendationService {
         this.ollamaService = ollamaService;
     }
 
-    // 추천 답변 생성 (추천할 영화가 없으면 빈 문자열)
-    public String recommend(String question) {
+    // 추천 답변 생성 (추천할 영화가 없으면 EMPTY)
+    public MovieAnswer recommend(String question) {
         String similarTitle = QuestionAnalyzer.findSimilarTitle(question);
 
         if (!similarTitle.isEmpty()) {
-            String answer = recommendSimilar(similarTitle);
+            MovieAnswer answer = recommendSimilar(similarTitle);
 
             if (!answer.isEmpty()) {
                 return answer;
             }
         }
 
-        String answer = recommendByContent(question);
+        MovieAnswer answer = recommendByContent(question);
 
         if (!answer.isEmpty()) {
             return answer;
@@ -69,8 +70,8 @@ public class RecommendationService {
         );
     }
 
-    // 질문의 장르나 소재에 맞는 영화 추천 (장르나 소재를 찾지 못하면 빈 문자열)
-    public String recommendByContent(String question) {
+    // 질문의 장르나 소재에 맞는 영화 추천 (장르나 소재를 찾지 못하면 EMPTY)
+    public MovieAnswer recommendByContent(String question) {
         boolean koreanOnly = QuestionAnalyzer.isKoreanMovie(question);
         List<Integer> genres = QuestionAnalyzer.findGenres(question);
 
@@ -83,7 +84,7 @@ public class RecommendationService {
         System.out.println("[추천] 장르: " + genres + " / 후보: " + movies.size() + "개");
 
         if (movies.isEmpty()) {
-            return "";
+            return MovieAnswer.EMPTY;
         }
 
         // 질문과 내용이 비슷한 순서로 후보를 좁힘
@@ -110,11 +111,11 @@ public class RecommendationService {
         return List.of();
     }
 
-    private String recommendSimilar(String title) {
+    private MovieAnswer recommendSimilar(String title) {
         MovieDto movie = movieService.selectBestMovie(title, movieService.searchMovies(title));
 
         if (movie == null) {
-            return "";
+            return MovieAnswer.EMPTY;
         }
 
         // TMDB가 관련도 순으로 주는 결과 중 앞쪽만 사용
@@ -151,18 +152,20 @@ public class RecommendationService {
     }
 
     // 후보 중 무작위로 골라 답변 생성
-    private String createAnswer(String header, List<MovieDto> candidates) {
+    private MovieAnswer createAnswer(String header, List<MovieDto> candidates) {
         List<MovieDto> movies = withOverview(candidates);
 
         if (movies.isEmpty()) {
-            return "";
+            return MovieAnswer.EMPTY;
         }
 
         Collections.shuffle(movies);
 
+        movies = movies.subList(0, Math.min(RECOMMEND_COUNT, movies.size()));
+
         StringBuilder answer = new StringBuilder(header).append("\n");
 
-        for (MovieDto movie : movies.subList(0, Math.min(RECOMMEND_COUNT, movies.size()))) {
+        for (MovieDto movie : movies) {
             String releaseDate = movie.getReleaseDate();
             String year = releaseDate != null && releaseDate.length() >= 4
                     ? " (" + releaseDate.substring(0, 4) + ")"
@@ -176,7 +179,7 @@ public class RecommendationService {
             ));
         }
 
-        return answer.toString().strip();
+        return new MovieAnswer(answer.toString().strip(), header, movies);
     }
 
     private String shorten(String overview) {

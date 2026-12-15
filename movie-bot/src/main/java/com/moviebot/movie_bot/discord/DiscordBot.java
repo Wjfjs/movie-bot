@@ -14,6 +14,7 @@ import net.dv8tion.jda.api.entities.Message;
 import net.dv8tion.jda.api.entities.channel.middleman.MessageChannel;
 import net.dv8tion.jda.api.JDABuilder;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 
 import com.moviebot.movie_bot.service.OllamaService;
 import com.moviebot.movie_bot.service.RagService;
@@ -23,7 +24,9 @@ import jakarta.annotation.PreDestroy;
 
 import com.moviebot.movie_bot.service.MovieService;
 
+// discord.bot.enabled=false로 실행하면 디스코드 없이 웹만 사용
 @Component
+@ConditionalOnProperty(name = "discord.bot.enabled", matchIfMissing = true)
 public class DiscordBot extends ListenerAdapter {
     private final OllamaService ollamaService;  // 테스트용
     private final MovieService movieService;    // 테스트용

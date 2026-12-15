@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CineChat — 영화와 대화하다</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar">
+    <div class="brand"><span class="brand-mark">◐</span><span>CineChat</span></div>
+    <button class="new-chat" id="newChat">＋ 새 대화</button>
+    <div class="side-section">
+      <div class="side-label">최근 대화</div>
+      <div id="historyList"></div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div>
+        <div class="eyebrow">MOVIE ASSISTANT</div>
+        <h1>오늘은 어떤 영화를 찾고 있나요?</h1>
+      </div>
+    </header>
+
+    <section class="conversation" id="conversation">
+      <div class="intro" id="intro">
+        <div class="hero-orb">◉</div>
+        <h2>영화 이야기를 시작해보세요</h2>
+        <p>제목을 몰라도 괜찮아요. 장르나 소재, 기억나는 내용만 말해도 찾아드릴게요.</p>
+        <div class="suggestions">
+          <button data-prompt="생각할 거리가 많은 SF 영화 추천해줘">생각할 거리가 많은 SF</button>
+          <button data-prompt="데이트할 때 보기 좋은 로맨스 영화 추천해줘">데이트용 로맨스</button>
+          <button data-prompt="무섭지만 스토리 좋은 공포 영화 추천해줘">스토리 좋은 공포</button>
+          <button data-prompt="인터스텔라 같은 영화 추천해줘">인터스텔라 같은 영화</button>
+        </div>
+      </div>
+    </section>
+
+    <div class="composer-wrap">
+      <form class="composer" id="chatForm">
+        <textarea id="messageInput" rows="1" maxlength="500" aria-label="질문 입력" placeholder="예: 인셉션 감독 누구야?"></textarea>
+        <div class="composer-actions">
+          <span class="hint">Enter로 전송 · Shift+Enter 줄바꿈</span>
+          <button type="submit" class="send-button" aria-label="전송">➤</button>
+        </div>
+      </form>
+      <p class="disclaimer">영화 정보는 TMDB 데이터를 활용하며, 추천 대화는 로컬 Ollama가 생성합니다. AI 답변은 틀릴 수 있습니다.</p>
+    </div>
+  </main>
+
+  <aside class="context-panel">
+    <div class="panel-card">
+      <div class="panel-title">장르로 찾기</div>
+      <div class="chips">
+        <button data-prompt="SF 영화 추천해줘">SF</button>
+        <button data-prompt="드라마 영화 추천해줘">드라마</button>
+        <button data-prompt="미스터리 영화 추천해줘">미스터리</button>
+        <button data-prompt="코미디 영화 추천해줘">코미디</button>
+        <button data-prompt="애니메이션 영화 추천해줘">애니메이션</button>
+        <button data-prompt="한국 범죄 영화 추천해줘">한국 범죄</button>
+      </div>
+    </div>
+    <div class="panel-card">
+      <div class="panel-title">대화로 할 수 있는 것</div>
+      <ul>
+        <li>장르·소재로 영화 추천</li>
+        <li>비슷한 영화 추천</li>
+        <li>감독·배우·배역·줄거리 질문</li>
+        <li>내용만 기억나는 영화 찾기</li>
+        <li>“감독은 누구야?”처럼 이어서 질문</li>
+      </ul>
+    </div>
+  </aside>
+</div>
+<script src="/js/app.js"></script>
+</body>
+</html>
