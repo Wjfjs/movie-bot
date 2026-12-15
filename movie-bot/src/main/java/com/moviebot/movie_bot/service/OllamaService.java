@@ -2,16 +2,19 @@ package com.moviebot.movie_bot.service;
 
 import org.springframework.stereotype.Service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.web.reactive.function.client.WebClient;
 
-// llama3.2로 최종 답변 생성
+// Ollama 모델(application.properties의 ollama.model)로 최종 답변 생성
 @Service
 public class OllamaService {    
     private final WebClient webClient;
@@ -72,6 +75,114 @@ public class OllamaService {
         }
     }
 
+    // 사용자 질문에서 영화 제목만 추출 (제목이 없거나 추출에 실패하면 빈 문자열)
+    // 예: "인셉션 감독 누구야?" → "인셉션"
+    public String extractMovieTitle(String question) {
+        String prompt = """
+                사용자 질문에서 영화 제목만 찾아 JSON으로 답하세요.
+
+                [규칙]
+                1. 제목은 질문에 적힌 글자 그대로 쓰세요. 번역하거나 고치지 마세요.
+                2. "감독", "배우", "줄거리", "평점", "알려줘" 같은 말은 제목이 아닙니다.
+                3. 질문에 특정 영화 제목이 없으면 빈 문자열로 답하세요.
+
+                [예시]
+                질문: 기생충 감독 누구야?
+                답: {"title": "기생충"}
+                질문: 어벤져스 엔드게임 줄거리 알려줘
+                답: {"title": "어벤져스 엔드게임"}
+                질문: 타이타닉
+                답: {"title": "타이타닉"}
+                질문: 재미있는 공포 영화 추천해줘
+                답: {"title": ""}
+
+                질문: %s
+                답:
+                """.formatted(question);
+
+        try {
+            return generateJson(prompt, "title", Map.of("type", "string")).asText().trim();
+        }
+        catch (Exception e) {
+            System.out.println("[Ollama] 영화 제목 추출 실패: " + e.getMessage());
+
+            return "";
+        }
+    }
+
+    // 질문에서 영화 소재를 뽑아 영어 키워드로 변환 (TMDB 키워드는 영어만 지원)
+    // 예: "공룡이 나오는 영화" → ["dinosaur"]
+    public List<String> extractKeywords(String question) {
+        String prompt = """
+                사용자 질문에서 찾는 영화의 핵심 소재를 영어 키워드로 바꿔 JSON으로 답하세요.
+
+                [규칙]
+                1. 가장 중요한 소재부터 최대 3개, 각각 1~2단어의 일반적인 소문자 명사로 쓰세요.
+                2. "재밌는", "좋은", "추천" 같은 말은 소재가 아닙니다.
+                3. 구체적인 소재가 없으면 빈 목록으로 답하세요.
+
+                [예시]
+                질문: 뱀파이어가 나오는 영화
+                답: {"keywords": ["vampire"]}
+                질문: 재밌는 영화 추천해줘
+                답: {"keywords": []}
+                질문: 바다에서 해적과 싸우는 이야기
+                답: {"keywords": ["pirate", "sea"]}
+
+                질문: %s
+                답:
+                """.formatted(question);
+
+        try {
+            List<String> keywords = new ArrayList<>();
+
+            for (JsonNode keyword : generateJson(prompt, "keywords",
+                    Map.of("type", "array", "items", Map.of("type", "string")))) {
+
+                if (!keyword.asText().isBlank() && keywords.size() < 3) {
+                    keywords.add(keyword.asText().trim().toLowerCase());
+                }
+            }
+
+            return keywords;
+        }
+        catch (Exception e) {
+            System.out.println("[Ollama] 키워드 추출 실패: " + e.getMessage());
+
+            return List.of();
+        }
+    }
+
+    // {"이름": 값} 형식의 JSON으로 답변을 받아 값만 반환
+    private JsonNode generateJson(String prompt, String name, Map<String, Object> type) throws JsonProcessingException {
+        Map<String, Object> request = Map.of(
+                "model", ollamaModel,
+                "prompt", prompt,
+                "stream", false,
+                "format", Map.of(
+                        "type", "object",
+                        "properties", Map.of(name, type),
+                        "required", List.of(name)
+                ),
+                "options", Map.of(
+                        "temperature", 0,
+                        "num_predict", 60
+                )
+        );
+
+        String response = webClient.post()
+                .uri(ollamaApiUrl)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(request)
+                .retrieve()
+                .bodyToMono(String.class)
+                .block();
+
+        String json = objectMapper.readTree(response).path("response").asText();
+
+        return objectMapper.readTree(json).path(name);
+    }
+
     public String generateMovieAnswer(String question, String movieContext) {
         String prompt = """
             당신은 한국어 영화 정보 전문 AI입니다.
@@ -101,13 +212,11 @@ public class OllamaService {
             15. 답변은 2~5개의 자연스러운 문장으로 작성하세요.
             16. 불필요한 외국어 문장이나 의미 없는 외국어 단어를 사용하지 마세요.
             17. 원어 표기가 필요한 경우에만 한국어(원어) 형식을 사용하세요.
-            18. 배우 이름과 캐릳터 이름을 임의로 연결하지 마세요.
-            19. [영화 정보]에 배우와 캐릭터의 관계가 명시되어 있지 않다면
-                "배우명은 캐릭터명과 연결하여 설명하지 마세요."
-            20. [영화 정보]에 있는 배우 목록은 필요할 경우
-                "주요 배우는 A, B, C입니다." 형태로만 사용하세요.
-            21. 배우가 특정 캐릭터를 연기했다는 정보가 [영화 정보]에 없으면
-                "A가 B 역할을 맡았다"와 같은 표현을 사용하지 마세요.
+            18. 배우의 배역은 [영화 정보]의 주요 배우 목록에 "배우 - 배역 역"으로 적힌 것만 사용하세요.
+            19. 배역 이름은 [영화 정보]에 적힌 글자 그대로 쓰고, 줄거리에 나오는 이름으로 바꾸거나 연결하지 마세요.
+            20. 배역이 적혀 있지 않은 배우는 이름만 쓰고, 어떤 역할을 맡았는지 언급하지 마세요.
+            21. 줄거리를 설명할 때 등장인물 이름 옆에 배우 이름을 괄호로 붙이지 마세요.
+            22. 사용자가 제목 없이 영화 내용을 묘사했다면, 어떤 영화인지 제목을 먼저 알려주세요.
 
             [영화 정보]
             %s

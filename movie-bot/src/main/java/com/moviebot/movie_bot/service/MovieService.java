@@ -13,6 +13,9 @@ import com.moviebot.movie_bot.rag.MovieDocument;
 @Service
 public class MovieService {
 
+    // 빈 값을 그대로 넘기면 LLM이 내용을 지어내므로 정보가 없다고 명시
+    private static final String UNKNOWN = "정보 없음";
+
     private final TmdbService tmdbService;
     private final EmbeddingService embeddingService;
     private final VectorStoreService vectorStoreService;
@@ -49,10 +52,17 @@ public class MovieService {
     }
 
     // ---------------------------------------------------------
-    // TMDB에서 영화 목록 검색
+    // TMDB에서 영화 목록 검색 (기본 정보만)
     // ---------------------------------------------------------
     public List<MovieDto> searchMovies(String query) {
-        return tmdbService.searchMovie(query);
+        return tmdbService.searchMovieBasic(query);
+    }
+
+    // ---------------------------------------------------------
+    // 영화 한 편의 장르, 감독, 배우 정보 조회
+    // ---------------------------------------------------------
+    public MovieDto loadMovieDetails(MovieDto movie) {
+        return tmdbService.loadDetails(movie);
     }
 
     // ---------------------------------------------------------
@@ -73,7 +83,11 @@ public class MovieService {
         );
 
         // 영화 정보를 embedding 벡터로 변환
-        float[] embedding = embeddingService.createEmbedding(content);
+        float[] embedding = embeddingService.createMovieEmbedding(
+                movie.getTitle(),
+                movie.getGenres(),
+                movie.getOverview()
+        );
 
         // MovieDocument 생성
         MovieDocument document = new MovieDocument(
@@ -100,12 +114,14 @@ public class MovieService {
 
         // 개봉일
         content.append("개봉일: ")
-                .append(movie.getReleaseDate())
+                .append(valueOrUnknown(movie.getReleaseDate()))
                 .append("\n");
 
         // 평점
         content.append("평점: ")
-                .append(movie.getRating())
+                .append(movie.getRating() == null || movie.getRating() == 0
+                        ? UNKNOWN
+                        : movie.getRating())
                 .append("\n");
 
         // 장르
@@ -136,10 +152,14 @@ public class MovieService {
 
         // 줄거리
         content.append("줄거리:\n")
-                .append(movie.getOverview())
+                .append(valueOrUnknown(movie.getOverview()))
                 .append("\n\n");
 
         return content.toString();
+    }
+
+    private String valueOrUnknown(String value) {
+        return value == null || value.isBlank() ? UNKNOWN : value;
     }
 
     // ---------------------------------------------------------

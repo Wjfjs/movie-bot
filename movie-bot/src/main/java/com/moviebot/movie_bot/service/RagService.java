@@ -1,6 +1,5 @@
 package com.moviebot.movie_bot.service;
 
-import java.util.ArrayList;
 import java.util.List;
 
 import org.springframework.stereotype.Service;
@@ -9,66 +8,88 @@ import com.moviebot.movie_bot.dto.MovieDto;
 import com.moviebot.movie_bot.rag.MovieDocument;
 import com.moviebot.movie_bot.rag.SearchResult;
 
-// Discord
-//    ↓
-// RagService
-//    ↓
-// VectorStore 제목 검색
-//    ↓
-// VectorStore 벡터 검색
-//    ↓
-// TMDB 검색
-//    ↓
-// VectorStore 저장
-//    ↓
-// Ollama
-//    ↓
-// llama3.2
-//    ↓
-// Discord
+// 질문 처리 순서
+// 1. 추천 요청          → TMDB 장르 검색으로 추천
+// 2. 제목이 있는 질문   → VectorStore 제목 검색 → TMDB 검색 후 저장
+// 3. 내용을 묘사한 질문 → VectorStore 벡터 검색
+// 4. 찾은 영화 정보를 Context로 LLM이 답변 생성
 @Service
 public class RagService {
     private final EmbeddingService embeddingService;
     private final VectorStoreService vectorStoreService;
     private final OllamaService ollamaService;
     private final MovieService movieService;
+    private final RecommendationService recommendationService;
 
-    private static final double SIMILARITY_THRESHOLD = 0.80; // 유사도 임계값
+    private static final double SIMILARITY_THRESHOLD = 0.38; // 유사도 임계값 (embeddinggemma 기준, 모델을 바꾸면 다시 측정 필요)
 
-    public RagService(EmbeddingService embeddingService, VectorStoreService vectorStoreService, OllamaService ollamaService, MovieService movieService) {
+    private static final String NOT_FOUND_MESSAGE =
+            "관련된 영화 정보를 찾을 수 없습니다. 영화 제목이나 장르를 알려주시면 다시 찾아볼게요.";
+
+    public RagService(EmbeddingService embeddingService, VectorStoreService vectorStoreService, OllamaService ollamaService, MovieService movieService, RecommendationService recommendationService) {
         this.embeddingService = embeddingService;
         this.vectorStoreService = vectorStoreService;
         this.ollamaService = ollamaService;
         this.movieService = movieService;
+        this.recommendationService = recommendationService;
     }
 
     // VectorStore에서 질문과 관련된 영화 검색
     // 1. 제목 정확히 일치하는 영화 검색
     // 2. 없으면 Embedding 검색
     public List<SearchResult> searchMovies(String question, int topk) {
+        List<SearchResult> results = searchByTitle(resolveTitle(question), topk);
 
-        // 제목으로 검색
-        List<MovieDocument> titleMatches = vectorStoreService.findByTitle(question);
+        return results.isEmpty() ? searchByEmbedding(question, topk) : results;
+    }
 
-        if (!titleMatches.isEmpty()) {
-            System.out.println("[RAG] 제목 검색 결과 수: " + titleMatches.size());
+    // 질문에서 검색에 사용할 영화 제목 결정
+    // 제목을 찾지 못하면 질문을 그대로 사용
+    private String resolveTitle(String question) {
 
-            List<SearchResult> results = new ArrayList<>();
-
-            for(MovieDocument document : titleMatches) {
-                if (document == null) {
-                    continue;
-                }
-
-                // 제목이 정확히 일치하는 경우 유사도를 1.0으로 설정
-                results.add(new SearchResult(document, 1.0));
-            }
-
-            return results.subList(0, Math.min(topk, results.size()));
+        // 질문 자체가 저장된 영화 제목이면 추출할 필요 없음
+        // 내용을 묘사한 질문에는 제목이 없으므로 추출하지 않음
+        if (!vectorStoreService.findByTitle(question).isEmpty()
+                || QuestionAnalyzer.isDescription(question)) {
+            return question;
         }
 
-        // 제목 검색 결과가 없으면 Embedding 검색
-        float[] queryEmbedding = embeddingService.createEmbedding(question);    // 사용자 질문을 embedding 벡터로 변환
+        String title = ollamaService.extractMovieTitle(question);
+
+        // LLM이 질문에 없는 제목을 지어낸 경우 사용하지 않음
+        if (title == null
+                || title.isBlank()
+                || !normalize(question).contains(normalize(title))) {
+
+            System.out.println("[RAG] 질문에서 영화 제목을 찾지 못함: " + title);
+            return question;
+        }
+
+        System.out.println("[RAG] 추출된 영화 제목: " + title);
+        return title;
+    }
+
+    // 띄어쓰기와 문장부호를 무시하고 비교 (예: "스파이더맨 노 웨이 홈" = "스파이더맨: 노 웨이 홈")
+    private String normalize(String text) {
+        return text.toLowerCase().replaceAll("[\\s\\p{Punct}]+", "");
+    }
+
+    // 제목이 정확히 일치하는 영화 검색
+    private List<SearchResult> searchByTitle(String title, int topk) {
+        List<MovieDocument> titleMatches = vectorStoreService.findByTitle(title);
+
+        System.out.println("[RAG] 제목 검색 결과 수: " + titleMatches.size());
+
+        // 제목이 정확히 일치하는 경우 유사도를 1.0으로 설정
+        return titleMatches.stream()
+                .limit(topk)
+                .map(document -> new SearchResult(document, 1.0))
+                .toList();
+    }
+
+    // 질문과 내용이 비슷한 영화 검색
+    private List<SearchResult> searchByEmbedding(String question, int topk) {
+        float[] queryEmbedding = embeddingService.createQueryEmbedding(question);    // 사용자 질문을 embedding 벡터로 변환
 
         System.out.println(
                 "[RAG] VectorStore 검색 기준 similarity = "
@@ -120,13 +141,10 @@ public class RagService {
 
     // 최종 영화 답변 생성
     //
-    // 1. VectorStore 제목 검색
-    // 2. VectorStore 벡터 검색
-    // 3. 결과 있으면 Ollama
-    // 4. 결과 없으면 TMDB
-    // 5. TMDB에서 영화 선택
-    // 6. VectorStore 저장
-    // 7. Ollama
+    // 1. 추천 요청이면 영화 추천
+    // 2. VectorStore 제목 검색
+    // 3. 내용을 묘사한 질문이면 VectorStore 벡터 검색, 아니면 TMDB 검색
+    // 4. 그래도 없으면 VectorStore 벡터 검색, 장르 추천 순서로 시도
     public String generateAnswer(String question) {
         System.out.println(
                 "\n========================================"
@@ -141,71 +159,79 @@ public class RagService {
                 "========================================"
         );
 
-        // 벡터 검색============================================================================================================
-        List<SearchResult> results = searchMovies(question, 3); // 질문과 관련된 영화 검색(3개)
+        // 질문이 저장된 영화 제목과 같으면 추천 요청으로 보지 않음 (제목에 "추천" 등이 들어간 영화)
+        List<SearchResult> results = searchByTitle(question, 3);
 
-        System.out.println("[RAG] VectorStore 검색 결과 수: " + (results != null ? results.size() : 0));
+        // 영화 추천============================================================================================================
+        if (results.isEmpty() && QuestionAnalyzer.isRecommendation(question)) {
+            String recommendation = recommendationService.recommend(question);
 
-        // 검색 결과가 있을때
+            return recommendation.isBlank() ? NOT_FOUND_MESSAGE : recommendation;
+        }
+
         if (!results.isEmpty()) {
-            System.out.println("[RAG] VectorStore에서 관련 영화 발견");
-
-            String movieContext = createContextFromResults(results); // 검색된 영화 정보를 하나의 Context 문자열로 생성
-
-            if (movieContext.isBlank()) {
-                System.out.println("[RAG] VectorStore에 실제 영화 정보가 없습니다.");
-            }
-            else {
-                return ollamaService.generateMovieAnswer(question, movieContext);
-            }
+            return answerFromResults(question, results);
         }
 
-        // TMDB 검색============================================================================================================
-        System.out.println("[RAG] VectorStore에 관련 영화가 없습니다.");
-        System.out.println("[RAG] TMDB에서 영화 검색: " + question);
-
-        List<MovieDto> movies = movieService.searchMovies(question); // TMDB에서 영화 검색
-
-        if (movies == null || movies.isEmpty()) {
-            System.out.println("[RAG] TMDB 검색 결과 없음");
-
-            return "관련된 영화 정보를 찾을 수 없습니다.";
+        // 내용을 묘사한 질문: VectorStore 벡터 검색================================================================================
+        if (QuestionAnalyzer.isDescription(question)) {
+            return answerFromDescription(question);
         }
 
-        System.out.println("[RAG] TMDB 검색 결과 수: " + (movies != null ? movies.size() : 0));
+        // 제목이 있는 질문: VectorStore 제목 검색 → TMDB 검색=======================================================================
+        String title = resolveTitle(question); // 질문에서 영화 제목 추출
 
-        // TMDB 검색 결과에서 가장 적합한 영화 선택==================================================================================
-        MovieDto selectedMovie = movieService.selectBestMovie(question, movies);
+        results = searchByTitle(title, 3);
+
+        if (!results.isEmpty()) {
+            return answerFromResults(question, results);
+        }
+
+        MovieDto movie = findMovieFromTmdb(title);
+
+        if (movie == null) {
+            return answerFromDescription(question);
+        }
+
+        // 선택된 영화 정보를 VectorStore에 저장
+        movieService.saveMovieToVectorStore(movie);
+
+        return ollamaService.generateMovieAnswer(question, movieService.createMovieContent(movie));
+    }
+
+    // VectorStore 검색 결과로 답변 생성
+    private String answerFromResults(String question, List<SearchResult> results) {
+        return ollamaService.generateMovieAnswer(question, createContextFromResults(results));
+    }
+
+    // 내용이 비슷한 영화로 답변 생성, 없으면 질문의 장르나 소재로 추천
+    private String answerFromDescription(String question) {
+        List<SearchResult> results = searchByEmbedding(question, 3);
+
+        if (!results.isEmpty()) {
+            return answerFromResults(question, results);
+        }
+
+        String recommendation = recommendationService.recommendByContent(question);
+
+        return recommendation.isBlank() ? NOT_FOUND_MESSAGE : recommendation;
+    }
+
+    // TMDB에서 제목으로 영화를 찾아 상세 정보까지 조회 (없으면 null)
+    private MovieDto findMovieFromTmdb(String title) {
+        System.out.println("[RAG] TMDB에서 영화 검색: " + title);
+
+        List<MovieDto> movies = movieService.searchMovies(title);
+        MovieDto selectedMovie = movieService.selectBestMovie(title, movies);
 
         if (selectedMovie == null) {
-            return "관련된 영화 정보를 찾을 수 없습니다.";
+            System.out.println("[RAG] TMDB 검색 결과 없음");
+            return null;
         }
 
-        System.out.println(
-                "[RAG] 선택된 영화: "
-                + selectedMovie.getTitle()
-        );
+        System.out.println("[RAG] 선택된 영화: " + selectedMovie.getTitle());
 
-        // 선택된 영화 정보를 VectorStore에 저장====================================================================================
-        movieService.saveMovieToVectorStore(selectedMovie);
-        System.out.println("[RAG] VectorStore 저장 완료");
-
-        // 선택된 영화 정보를 Ollama Context로 변환=================================================================================
-        String movieContext = movieService.createMovieContent(selectedMovie);
-
-        System.out.println(
-                "[RAG] 최종 영화 Context 생성 완료"
-        );
-
-        System.out.println(
-                "[RAG] Ollama 호출 시작"
-        );
-
-        // Ollama 호출=========================================================================================================
-        String answer = ollamaService.generateMovieAnswer(question, movieContext);
-
-        System.out.println("[RAG] Ollama 답변: " + answer);
-
-        return answer;
+        // 선택된 영화만 장르, 감독, 배우 정보 조회
+        return movieService.loadMovieDetails(selectedMovie);
     }
 }

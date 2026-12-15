@@ -1,0 +1,189 @@
+package com.moviebot.movie_bot.service;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.springframework.stereotype.Service;
+
+import com.moviebot.movie_bot.dto.MovieDto;
+
+// 영화 추천
+// 1. "OO 같은 영화"     → TMDB가 추천하는 비슷한 영화
+// 2. 장르가 있는 질문   → 장르별 인기 영화 중 질문과 내용이 비슷한 영화
+// 3. 소재가 있는 질문   → LLM이 영어 키워드로 바꿔 TMDB 키워드 검색
+// 4. 아무 조건이 없으면 → 인기 영화
+// 영화 정보를 지어내지 않도록 LLM을 거치지 않고 TMDB 정보를 그대로 보여줌
+@Service
+public class RecommendationService {
+
+    private static final int RECOMMEND_COUNT = 3;
+    private static final int CANDIDATE_COUNT = 6;   // 매번 같은 답이 나오지 않도록 이 중에서 무작위 선택
+    private static final int OVERVIEW_LENGTH = 150;
+    private static final String DEFAULT_HEADER = "이런 영화는 어떠세요? 🎬";
+
+    private final TmdbService tmdbService;
+    private final EmbeddingService embeddingService;
+    private final SimilarityService similarityService;
+    private final MovieService movieService;
+    private final OllamaService ollamaService;
+
+    public RecommendationService(
+            TmdbService tmdbService,
+            EmbeddingService embeddingService,
+            SimilarityService similarityService,
+            MovieService movieService,
+            OllamaService ollamaService) {
+
+        this.tmdbService = tmdbService;
+        this.embeddingService = embeddingService;
+        this.similarityService = similarityService;
+        this.movieService = movieService;
+        this.ollamaService = ollamaService;
+    }
+
+    // 추천 답변 생성 (추천할 영화가 없으면 빈 문자열)
+    public String recommend(String question) {
+        String similarTitle = QuestionAnalyzer.findSimilarTitle(question);
+
+        if (!similarTitle.isEmpty()) {
+            String answer = recommendSimilar(similarTitle);
+
+            if (!answer.isEmpty()) {
+                return answer;
+            }
+        }
+
+        String answer = recommendByContent(question);
+
+        if (!answer.isEmpty()) {
+            return answer;
+        }
+
+        return createAnswer(
+                DEFAULT_HEADER,
+                tmdbService.discoverMovies(List.of(), QuestionAnalyzer.isKoreanMovie(question))
+        );
+    }
+
+    // 질문의 장르나 소재에 맞는 영화 추천 (장르나 소재를 찾지 못하면 빈 문자열)
+    public String recommendByContent(String question) {
+        boolean koreanOnly = QuestionAnalyzer.isKoreanMovie(question);
+        List<Integer> genres = QuestionAnalyzer.findGenres(question);
+
+        List<MovieDto> movies = genres.isEmpty()
+                ? findByKeyword(question, koreanOnly)
+                : tmdbService.discoverMovies(genres, koreanOnly);
+
+        movies = withOverview(movies);
+
+        System.out.println("[추천] 장르: " + genres + " / 후보: " + movies.size() + "개");
+
+        if (movies.isEmpty()) {
+            return "";
+        }
+
+        // 질문과 내용이 비슷한 순서로 후보를 좁힘
+        sortBySimilarity(question, movies);
+
+        return createAnswer(
+                DEFAULT_HEADER,
+                movies.subList(0, Math.min(CANDIDATE_COUNT, movies.size()))
+        );
+    }
+
+    // 중요한 키워드부터 검색해 영화가 나오는 첫 키워드 사용
+    private List<MovieDto> findByKeyword(String question, boolean koreanOnly) {
+        for (String keyword : ollamaService.extractKeywords(question)) {
+            List<MovieDto> movies = tmdbService.discoverMoviesByKeyword(keyword, koreanOnly);
+
+            System.out.println("[추천] 키워드: " + keyword + " / 결과: " + movies.size() + "개");
+
+            if (!movies.isEmpty()) {
+                return movies;
+            }
+        }
+
+        return List.of();
+    }
+
+    private String recommendSimilar(String title) {
+        MovieDto movie = movieService.selectBestMovie(title, movieService.searchMovies(title));
+
+        if (movie == null) {
+            return "";
+        }
+
+        // TMDB가 관련도 순으로 주는 결과 중 앞쪽만 사용
+        List<MovieDto> movies = withOverview(tmdbService.findSimilarMovies(movie.getId()));
+
+        return createAnswer(
+                "'%s' 좋아하신다면 이런 영화는 어떠세요? 🎬".formatted(movie.getTitle()),
+                movies.subList(0, Math.min(CANDIDATE_COUNT, movies.size()))
+        );
+    }
+
+    // 줄거리가 있는 영화만 선택
+    private List<MovieDto> withOverview(List<MovieDto> movies) {
+        return new ArrayList<>(movies.stream()
+                .filter(movie -> movie.getOverview() != null && !movie.getOverview().isBlank())
+                .toList());
+    }
+
+    private void sortBySimilarity(String question, List<MovieDto> movies) {
+        float[] queryEmbedding = embeddingService.createQueryEmbedding(question);
+        Map<Long, Double> similarities = new HashMap<>();
+
+        for (MovieDto movie : movies) {
+            float[] embedding = embeddingService.createMovieEmbedding(
+                    movie.getTitle(),
+                    movie.getGenres(),
+                    movie.getOverview()
+            );
+
+            similarities.put(movie.getId(), similarityService.cosineSimilarity(queryEmbedding, embedding));
+        }
+
+        movies.sort(Comparator.comparing((MovieDto movie) -> similarities.get(movie.getId())).reversed());
+    }
+
+    // 후보 중 무작위로 골라 답변 생성
+    private String createAnswer(String header, List<MovieDto> candidates) {
+        List<MovieDto> movies = withOverview(candidates);
+
+        if (movies.isEmpty()) {
+            return "";
+        }
+
+        Collections.shuffle(movies);
+
+        StringBuilder answer = new StringBuilder(header).append("\n");
+
+        for (MovieDto movie : movies.subList(0, Math.min(RECOMMEND_COUNT, movies.size()))) {
+            String releaseDate = movie.getReleaseDate();
+            String year = releaseDate != null && releaseDate.length() >= 4
+                    ? " (" + releaseDate.substring(0, 4) + ")"
+                    : "";
+
+            answer.append("\n**%s**%s ⭐ %.1f\n%s\n".formatted(
+                    movie.getTitle(),
+                    year,
+                    movie.getRating(),
+                    shorten(movie.getOverview())
+            ));
+        }
+
+        return answer.toString().strip();
+    }
+
+    private String shorten(String overview) {
+        String text = overview.strip().replaceAll("\\s+", " ");
+
+        return text.length() <= OVERVIEW_LENGTH
+                ? text
+                : text.substring(0, OVERVIEW_LENGTH).strip() + "…";
+    }
+}
