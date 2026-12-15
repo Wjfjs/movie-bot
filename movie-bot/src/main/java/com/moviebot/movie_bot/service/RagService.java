@@ -1,9 +1,14 @@
 package com.moviebot.movie_bot.service;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 
 import org.springframework.stereotype.Service;
 
+import com.moviebot.movie_bot.dto.ChatTurn;
+import com.moviebot.movie_bot.dto.MovieAnswer;
 import com.moviebot.movie_bot.dto.MovieDto;
 import com.moviebot.movie_bot.rag.MovieDocument;
 import com.moviebot.movie_bot.rag.SearchResult;
@@ -23,8 +28,10 @@ public class RagService {
 
     private static final double SIMILARITY_THRESHOLD = 0.38; // 유사도 임계값 (embeddinggemma 기준, 모델을 바꾸면 다시 측정 필요)
 
-    private static final String NOT_FOUND_MESSAGE =
-            "관련된 영화 정보를 찾을 수 없습니다. 영화 제목이나 장르를 알려주시면 다시 찾아볼게요.";
+    private static final MovieAnswer NOT_FOUND = MovieAnswer.of(
+            "관련된 영화 정보를 찾을 수 없습니다. 영화 제목이나 장르를 알려주시면 다시 찾아볼게요.",
+            List.of()
+    );
 
     public RagService(EmbeddingService embeddingService, VectorStoreService vectorStoreService, OllamaService ollamaService, MovieService movieService, RecommendationService recommendationService) {
         this.embeddingService = embeddingService;
@@ -139,13 +146,22 @@ public class RagService {
         return context.toString();
     }
 
-    // 최종 영화 답변 생성
+    // 최종 영화 답변 생성 (글만 필요할 때)
+    public String generateAnswer(String question) {
+        return answer(question).text();
+    }
+
+    // 최종 영화 답변과 답변에 나온 영화 생성
     //
     // 1. 추천 요청이면 영화 추천
     // 2. VectorStore 제목 검색
     // 3. 내용을 묘사한 질문이면 VectorStore 벡터 검색, 아니면 TMDB 검색
     // 4. 그래도 없으면 VectorStore 벡터 검색, 장르 추천 순서로 시도
-    public String generateAnswer(String question) {
+    public MovieAnswer answer(String question) {
+        return answer(question, List.of());
+    }
+
+    public MovieAnswer answer(String question, List<ChatTurn> history) {
         System.out.println(
                 "\n========================================"
         );
@@ -164,18 +180,18 @@ public class RagService {
 
         // 영화 추천============================================================================================================
         if (results.isEmpty() && QuestionAnalyzer.isRecommendation(question)) {
-            String recommendation = recommendationService.recommend(question);
+            MovieAnswer recommendation = recommendationService.recommend(question);
 
-            return recommendation.isBlank() ? NOT_FOUND_MESSAGE : recommendation;
+            return recommendation.isEmpty() ? NOT_FOUND : recommendation;
         }
 
         if (!results.isEmpty()) {
-            return answerFromResults(question, results);
+            return answerFromResults(question, results, history);
         }
 
         // 내용을 묘사한 질문: VectorStore 벡터 검색================================================================================
         if (QuestionAnalyzer.isDescription(question)) {
-            return answerFromDescription(question);
+            return answerFromDescription(question, history);
         }
 
         // 제목이 있는 질문: VectorStore 제목 검색 → TMDB 검색=======================================================================
@@ -184,45 +200,135 @@ public class RagService {
         results = searchByTitle(title, 3);
 
         if (!results.isEmpty()) {
-            return answerFromResults(question, results);
+            return answerFromResults(question, results, history);
         }
 
         MovieDto movie = findMovieFromTmdb(title);
 
         if (movie == null) {
-            return answerFromDescription(question);
+            return answerFromDescription(question, history);
         }
 
         // 선택된 영화 정보를 VectorStore에 저장
         movieService.saveMovieToVectorStore(movie);
 
-        return ollamaService.generateMovieAnswer(question, movieService.createMovieContent(movie));
+        return MovieAnswer.of(
+                generateAnswer(question, movieService.createMovieContent(movie), history),
+                List.of(movie)
+        );
     }
 
     // VectorStore 검색 결과로 답변 생성
-    private String answerFromResults(String question, List<SearchResult> results) {
-        return ollamaService.generateMovieAnswer(question, createContextFromResults(results));
+    private MovieAnswer answerFromResults(String question, List<SearchResult> searchResults, List<ChatTurn> history) {
+        // 상영 시간이 없는 예전 문서는 최신 정보로 갱신
+        List<SearchResult> results = searchResults.stream()
+                .map(result -> new SearchResult(movieService.refreshIfOutdated(result.getDocument()), result.getSimilarity()))
+                .toList();
+
+        String answer = generateAnswer(question, createContextFromResults(results), history);
+
+        // 여러 영화가 검색되면 답변에 실제로 나온 영화만 선택, 없으면 가장 비슷한 영화 사용
+        List<SearchResult> mentioned = results.stream()
+                .filter(result -> normalize(answer).contains(normalize(result.getDocument().getTitle())))
+                .toList();
+
+        return MovieAnswer.of(answer, (mentioned.isEmpty() ? results.subList(0, 1) : mentioned).stream()
+                .map(result -> movieService.toMovie(result.getDocument()))
+                .toList());
+    }
+
+    // 대화에서 알아낸 영화(한 편 이상)에 대한 질문에 답변
+    public MovieAnswer answerAbout(String question, List<ChatTurn.MovieRef> refs, List<ChatTurn> history) {
+        StringBuilder context = new StringBuilder();
+        List<MovieDto> movies = new ArrayList<>();
+
+        for (ChatTurn.MovieRef ref : refs) {
+            Optional<MovieDocument> saved = vectorStoreService.findByTitle(ref.title()).stream()
+                    .filter(document -> isSameYear(movieService.toMovie(document), ref))
+                    .findFirst();
+
+            if (saved.isPresent()) {
+                MovieDocument document = movieService.refreshIfOutdated(saved.get());
+
+                context.append(document.getContent());
+                movies.add(movieService.toMovie(document));
+                continue;
+            }
+
+            MovieDto movie = findMovieFromTmdb(ref);
+
+            if (movie != null) {
+                movieService.saveMovieToVectorStore(movie);
+
+                context.append(movieService.createMovieContent(movie));
+                movies.add(movie);
+            }
+        }
+
+        if (movies.isEmpty()) {
+            return NOT_FOUND;
+        }
+
+        return MovieAnswer.of(
+                generateAnswer(question, context.toString(), history),
+                movies
+        );
+    }
+
+    // 추천 요청에 답변 (excludedTitles를 빼면 남는 영화가 없을 때는 빼지 않고 추천)
+    public MovieAnswer recommend(String question, Set<String> excludedTitles) {
+        MovieAnswer recommendation = recommendationService.recommend(question, excludedTitles);
+
+        if (recommendation.isEmpty()) {
+            recommendation = recommendationService.recommend(question);
+        }
+
+        return recommendation.isEmpty() ? NOT_FOUND : recommendation;
+    }
+
+    // 답이 정해진 질문은 저장된 값으로, 나머지는 LLM으로 답변
+    private String generateAnswer(String question, String context, List<ChatTurn> history) {
+        return MovieFactAnswer.answer(question, context, history)
+                .orElseGet(() -> ollamaService.generateMovieAnswer(question, context, history));
+    }
+
+    // 개봉 연도가 같은지 비교해 제목이 같은 다른 영화와 구분 (연도를 모르면 같은 영화로 판단)
+    private boolean isSameYear(MovieDto movie, ChatTurn.MovieRef ref) {
+        String date = movie.getReleaseDate();
+
+        if (ref.releaseDate() == null || !ref.releaseDate().matches("\\d{4}.*") || date == null || !date.matches("\\d{4}.*")) {
+            return true;
+        }
+
+        return date.substring(0, 4).equals(ref.releaseDate().substring(0, 4));
     }
 
     // 내용이 비슷한 영화로 답변 생성, 없으면 질문의 장르나 소재로 추천
-    private String answerFromDescription(String question) {
+    private MovieAnswer answerFromDescription(String question, List<ChatTurn> history) {
         List<SearchResult> results = searchByEmbedding(question, 3);
 
         if (!results.isEmpty()) {
-            return answerFromResults(question, results);
+            return answerFromResults(question, results, history);
         }
 
-        String recommendation = recommendationService.recommendByContent(question);
+        MovieAnswer recommendation = recommendationService.recommendByContent(question);
 
-        return recommendation.isBlank() ? NOT_FOUND_MESSAGE : recommendation;
+        return recommendation.isEmpty() ? NOT_FOUND : recommendation;
     }
 
     // TMDB에서 제목으로 영화를 찾아 상세 정보까지 조회 (없으면 null)
     private MovieDto findMovieFromTmdb(String title) {
+        return findMovieFromTmdb(new ChatTurn.MovieRef(title, null));
+    }
+
+    private MovieDto findMovieFromTmdb(ChatTurn.MovieRef ref) {
+        String title = ref.title();
+
         System.out.println("[RAG] TMDB에서 영화 검색: " + title);
 
         List<MovieDto> movies = movieService.searchMovies(title);
-        MovieDto selectedMovie = movieService.selectBestMovie(title, movies);
+        List<MovieDto> sameYearMovies = movies.stream().filter(movie -> isSameYear(movie, ref)).toList();
+        MovieDto selectedMovie = movieService.selectBestMovie(title, sameYearMovies.isEmpty() ? movies : sameYearMovies);
 
         if (selectedMovie == null) {
             System.out.println("[RAG] TMDB 검색 결과 없음");

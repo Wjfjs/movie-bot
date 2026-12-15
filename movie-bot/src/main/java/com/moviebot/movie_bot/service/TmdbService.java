@@ -1,6 +1,7 @@
 package com.moviebot.movie_bot.service;
 
 import com.moviebot.movie_bot.dto.MovieDto;
+import com.moviebot.movie_bot.dto.PersonDto;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -9,8 +10,11 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.reactive.function.client.WebClient;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -20,6 +24,8 @@ import java.util.stream.Collectors;
 public class TmdbService {
 
     // 한글, 영문이 아닌 문자 (한국어 이름이 없으면 TMDB가 현지 문자로 제공하는 경우가 있음)
+    private static final Pattern SELF_ROLE = Pattern.compile("(?i)\\b(self|himself|herself|archive)\\b|본인");
+
     private static final Pattern FOREIGN_SCRIPT = Pattern.compile(
             "[^\\p{IsHangul}\\p{IsLatin}\\p{IsCommon}\\p{IsInherited}]"
     );
@@ -150,6 +156,123 @@ public class TmdbService {
         }
     }
 
+    // ---------------------------------------------------------
+    // 감독, 배우 검색 (이름이 일치하는 사람만, 없으면 null)
+    // allowLastName: "놀란 감독"처럼 성이나 이름만 말한 경우도 찾을지
+    // ---------------------------------------------------------
+    public PersonDto findPerson(String name, boolean allowLastName) {
+
+        try {
+
+            JsonNode results = objectMapper.readTree(
+                    request("/3/search/person", Map.of("query", name, "language", "ko-KR"))
+            ).path("results");
+
+            for (JsonNode person : results) {
+
+                if (isSameName(person.path("name").asText(), name)
+                        || isSameName(person.path("original_name").asText(), name)) {
+                    return toPerson(person);
+                }
+            }
+
+            if (allowLastName) {
+                for (JsonNode person : results) {
+
+                    if (person.path("name").asText().endsWith(" " + name)) {
+                        return toPerson(person);
+                    }
+                }
+            }
+
+        } catch (Exception e) {
+
+            System.out.println("[TMDB] 인물 검색 실패: " + name);
+        }
+
+        return null;
+    }
+
+    private boolean isSameName(String first, String second) {
+        return first.replace(" ", "").equalsIgnoreCase(second.replace(" ", ""));
+    }
+
+    private PersonDto toPerson(JsonNode person) {
+        return new PersonDto(
+                person.path("id").asLong(),
+                person.path("name").asText(),
+                "Directing".equals(person.path("known_for_department").asText())
+        );
+    }
+
+    // ---------------------------------------------------------
+    // 영화의 감독 또는 주연 배우 (없으면 null)
+    // ---------------------------------------------------------
+    public PersonDto findMainPerson(Long movieId, boolean director) {
+
+        JsonNode credits = getMovieCredits(movieId, "ko-KR");
+
+        for (JsonNode person : credits.path(director ? "crew" : "cast")) {
+
+            if (!director || "Director".equals(person.path("job").asText())) {
+                return new PersonDto(person.path("id").asLong(), person.path("name").asText(), director);
+            }
+        }
+
+        return null;
+    }
+
+    // ---------------------------------------------------------
+    // 감독이 연출하거나 배우가 출연한 영화 (많이 알려진 순서, 기본 정보만)
+    // ---------------------------------------------------------
+    public List<MovieDto> findFilmography(PersonDto person) {
+
+        try {
+
+            JsonNode credits = objectMapper.readTree(
+                    request("/3/person/" + person.id() + "/movie_credits", Map.of("language", "ko-KR"))
+            );
+
+            return selectFilmography(credits, person.director(), LocalDate.now().toString()).stream()
+                    .map(this::toMovie)
+                    .toList();
+
+        } catch (Exception e) {
+
+            System.out.println("[TMDB] 작품 목록 조회 실패: " + person.name());
+
+            return List.of();
+        }
+    }
+
+    static List<JsonNode> selectFilmography(JsonNode credits, boolean director, String today) {
+
+        Map<Long, JsonNode> movies = new LinkedHashMap<>();
+
+        for (JsonNode movie : credits.path(director ? "crew" : "cast")) {
+
+            String releaseDate = movie.path("release_date").asText();
+
+            // 아직 개봉하지 않은 영화 제외
+            if (releaseDate.length() < 10 || releaseDate.compareTo(today) > 0) {
+                continue;
+            }
+
+            // 감독이 아닌 역할로 참여한 영화, 배우가 본인으로 나온 다큐멘터리 제외
+            if (director
+                    ? !"Director".equals(movie.path("job").asText())
+                    : SELF_ROLE.matcher(movie.path("character").asText()).find()) {
+                continue;
+            }
+
+            movies.putIfAbsent(movie.path("id").asLong(), movie);
+        }
+
+        return movies.values().stream()
+                .sorted(Comparator.comparingInt((JsonNode movie) -> movie.path("vote_count").asInt()).reversed())
+                .toList();
+    }
+
     private List<MovieDto> discover(String filterName, String filterValue, boolean koreanOnly) {
 
         Map<String, Object> params = new HashMap<>();
@@ -208,6 +331,13 @@ public class TmdbService {
         List<MovieDto> movies = new ArrayList<>();
 
         for (JsonNode movie : root.path("results")) {
+            movies.add(toMovie(movie));
+        }
+
+        return movies;
+    }
+
+    private MovieDto toMovie(JsonNode movie) {
 
             Long movieId = movie.path("id").asLong();
 
@@ -219,11 +349,13 @@ public class TmdbService {
 
             Double rating = movie.path("vote_average").asDouble();
 
+            String posterPath = movie.path("poster_path").asText(null);
+
             // -------------------------------------------------
             // MovieDto 생성
             // -------------------------------------------------
 
-            MovieDto dto = new MovieDto(
+            return new MovieDto(
                     movieId,
                     title,
                     overview,
@@ -231,13 +363,10 @@ public class TmdbService {
                     rating,
                     List.of(),
                     "",
-                    List.of()
+                    List.of(),
+                    posterPath,
+                    null
             );
-
-            movies.add(dto);
-        }
-
-        return movies;
     }
 
     // ---------------------------------------------------------
@@ -262,6 +391,14 @@ public class TmdbService {
                 movieId,
                 "en-US"
         );
+
+        // -------------------------------------------------
+        // 상영 시간 (TMDB는 정보가 없으면 0으로 제공)
+        // -------------------------------------------------
+
+        int minutes = koreanDetail.path("runtime").asInt(0);
+
+        Integer runtime = minutes > 0 ? minutes : null;
 
         // -------------------------------------------------
         // 장르
@@ -306,7 +443,9 @@ public class TmdbService {
                 movie.getRating(),
                 genres,
                 director,
-                actors
+                actors,
+                movie.getPosterPath(),
+                runtime
         );
     }
 
@@ -440,37 +579,27 @@ public class TmdbService {
         JsonNode koreanCrew = koreanCredits.path("crew");
         JsonNode englishCrew = englishCredits.path("crew");
 
-        String koreanDirector = "";
-        String englishDirector = "";
+        // 사람 ID → 영어 이름
+        Map<Long, String> englishNames = new HashMap<>();
 
-        // 한국어 감독 이름
+        for (JsonNode crew : englishCrew) {
+            englishNames.put(crew.path("id").asLong(), crew.path("name").asText());
+        }
+
+        // 공동 감독이면 모두 표기
+        List<String> directors = new ArrayList<>();
+
         for (JsonNode crew : koreanCrew) {
 
-            if ("Director".equals(
-                    crew.path("job").asText())) {
-
-                koreanDirector = crew.path("name").asText();
-
-                break;
+            if ("Director".equals(crew.path("job").asText())) {
+                directors.add(combineName(
+                        crew.path("name").asText(),
+                        englishNames.get(crew.path("id").asLong())
+                ));
             }
         }
 
-        // 영어 감독 이름
-        for (JsonNode crew : englishCrew) {
-
-            if ("Director".equals(
-                    crew.path("job").asText())) {
-
-                englishDirector = crew.path("name").asText();
-
-                break;
-            }
-        }
-
-        return combineName(
-                koreanDirector,
-                englishDirector
-        );
+        return String.join(", ", directors);
     }
 
     // ---------------------------------------------------------

@@ -1,5 +1,6 @@
 package com.moviebot.movie_bot.controller;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.moviebot.movie_bot.dto.MovieDto;
@@ -14,6 +15,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 
 // 벡터 스토리지에 들어가는지 테스트
 @RestController
+@ConditionalOnProperty(name = "test-api.enabled", havingValue = "true") // 개발할 때만 사용
 public class VectorStoreController {
     private final TmdbService tmdbService;
     private final MovieService movieService;

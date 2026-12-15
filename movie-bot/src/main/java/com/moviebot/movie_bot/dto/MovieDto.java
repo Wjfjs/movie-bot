@@ -28,6 +28,12 @@ public class MovieDto {
     // 주요 배우
     private List<String> actors;
 
+    // 포스터 이미지 경로 (없으면 null)
+    private String posterPath;
+
+    // 상영 시간(분) (상세 정보를 조회하지 않았거나 정보가 없으면 null)
+    private Integer runtime;
+
     public MovieDto() {
     }
 
@@ -41,6 +47,21 @@ public class MovieDto {
             String director,
             List<String> actors
     ) {
+        this(id, title, overview, releaseDate, rating, genres, director, actors, null, null);
+    }
+
+    public MovieDto(
+            Long id,
+            String title,
+            String overview,
+            String releaseDate,
+            Double rating,
+            List<String> genres,
+            String director,
+            List<String> actors,
+            String posterPath,
+            Integer runtime
+    ) {
         this.id = id;
         this.title = title;
         this.overview = overview;
@@ -49,6 +70,8 @@ public class MovieDto {
         this.genres = genres;
         this.director = director;
         this.actors = actors;
+        this.posterPath = posterPath;
+        this.runtime = runtime;
     }
 
     public Long getId() {
@@ -81,5 +104,13 @@ public class MovieDto {
 
     public List<String> getActors() {
         return actors;
+    }
+
+    public String getPosterPath() {
+        return posterPath;
+    }
+
+    public Integer getRuntime() {
+        return runtime;
     }
 }

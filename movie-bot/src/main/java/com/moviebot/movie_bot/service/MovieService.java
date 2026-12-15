@@ -15,6 +15,8 @@ public class MovieService {
 
     // 빈 값을 그대로 넘기면 LLM이 내용을 지어내므로 정보가 없다고 명시
     private static final String UNKNOWN = "정보 없음";
+    private static final String RUNTIME_LABEL = "상영 시간: ";
+    static final String ID_LABEL = "TMDB ID: ";
 
     private final TmdbService tmdbService;
     private final EmbeddingService embeddingService;
@@ -66,6 +68,76 @@ public class MovieService {
     }
 
     // ---------------------------------------------------------
+    // 웹 카드에 필요한 포스터, TMDB ID 조회
+    // VectorStore에는 제목과 내용만 저장되어 있어 TMDB에서 다시 찾음 (없으면 null)
+    // ---------------------------------------------------------
+    public MovieDto loadCardInfo(MovieDto movie) {
+
+        if (movie.getId() != null) {
+            return movie;
+        }
+
+        List<MovieDto> sameTitle = tmdbService.searchMovieBasic(movie.getTitle()).stream()
+                .filter(found -> normalizeTitle(found.getTitle()).equals(normalizeTitle(movie.getTitle())))
+                .toList();
+
+        // 제목이 같은 영화가 여러 편이면 개봉일이 같은 영화 선택
+        return sameTitle.stream()
+                .filter(found -> found.getReleaseDate().equals(movie.getReleaseDate()))
+                .findFirst()
+                .orElse(sameTitle.isEmpty() ? null : sameTitle.get(0));
+    }
+
+    // ---------------------------------------------------------
+    // TMDB ID를 저장하기 전에 만들어진 문서이면 다시 조회해 갱신
+    // (예전 문서에는 상영 시간이나 공동 감독이 빠져 있음)
+    // ---------------------------------------------------------
+    public MovieDocument refreshIfOutdated(MovieDocument document) {
+
+        if (document.getContent().contains(ID_LABEL)) {
+            return document;
+        }
+
+        MovieDto movie = loadCardInfo(toMovie(document));
+
+        if (movie == null) {
+            return document;
+        }
+
+        movie = loadMovieDetails(movie);
+
+        // 조회에 실패하면 장르가 비어 있으므로 기존 정보를 유지
+        if (movie.getGenres().isEmpty()) {
+            return document;
+        }
+
+        MovieDocument updated = createDocument(document.getTitle(), movie);
+
+        vectorStoreService.updateDocument(document, updated);
+
+        return updated;
+    }
+
+    // 저장된 문서에서 제목과 개봉일만 사용 (TMDB ID는 저장되어 있지 않음)
+    public MovieDto toMovie(MovieDocument document) {
+        String releaseDate = document.getContent().lines()
+                .filter(line -> line.startsWith("개봉일: "))
+                .map(line -> line.substring("개봉일: ".length()).strip())
+                .findFirst()
+                .orElse("");
+
+        return new MovieDto(null, document.getTitle(), "", releaseDate, null, List.of(), "", List.of());
+    }
+
+    private MovieDocument createDocument(String title, MovieDto movie) {
+        return new MovieDocument(
+                title,
+                createMovieContent(movie),
+                embeddingService.createMovieEmbedding(title, movie.getGenres(), movie.getOverview())
+        );
+    }
+
+    // ---------------------------------------------------------
     // 영화 정보를 VectorStore에 저장
     // ---------------------------------------------------------
     public void saveMovieToVectorStore(MovieDto movie) {
@@ -74,26 +146,12 @@ public class MovieService {
             return;
         }
 
-        // 영화 정보를 하나의 문자열로 구성
-        String content = createMovieContent(movie);
+        // 영화 정보를 하나의 문자열로 구성하고 embedding 벡터로 변환
+        MovieDocument document = createDocument(movie.getTitle(), movie);
 
         System.out.println(
                 "[MovieService] VectorStore 저장 정보:\n"
-                        + content
-        );
-
-        // 영화 정보를 embedding 벡터로 변환
-        float[] embedding = embeddingService.createMovieEmbedding(
-                movie.getTitle(),
-                movie.getGenres(),
-                movie.getOverview()
-        );
-
-        // MovieDocument 생성
-        MovieDocument document = new MovieDocument(
-                movie.getTitle(),
-                content,
-                embedding
+                        + document.getContent()
         );
 
         // VectorStore에 저장
@@ -112,6 +170,11 @@ public class MovieService {
                 .append(movie.getTitle())
                 .append("\n");
 
+        // TMDB ID
+        content.append(ID_LABEL)
+                .append(movie.getId())
+                .append("\n");
+
         // 개봉일
         content.append("개봉일: ")
                 .append(valueOrUnknown(movie.getReleaseDate()))
@@ -122,6 +185,11 @@ public class MovieService {
                 .append(movie.getRating() == null || movie.getRating() == 0
                         ? UNKNOWN
                         : movie.getRating())
+                .append("\n");
+
+        // 상영 시간
+        content.append(RUNTIME_LABEL)
+                .append(formatRuntime(movie.getRuntime()))
                 .append("\n");
 
         // 장르
@@ -156,6 +224,22 @@ public class MovieService {
                 .append("\n\n");
 
         return content.toString();
+    }
+
+    // 예: 148 → "2시간 28분 (148분)"
+    static String formatRuntime(Integer runtime) {
+        if (runtime == null) {
+            return UNKNOWN;
+        }
+
+        int hours = runtime / 60;
+        int minutes = runtime % 60;
+
+        if (hours == 0) {
+            return minutes + "분";
+        }
+
+        return hours + "시간" + (minutes == 0 ? "" : " " + minutes + "분") + " (" + runtime + "분)";
     }
 
     private String valueOrUnknown(String value) {
